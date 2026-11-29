@@ -73,9 +73,9 @@ internal static class Program
                 if (shuttingDown) return;
                 RecoverInterruptedAutomation();
                 if (shuttingDown) return;
-                StartAllServices();
+                StartApplicationServer();
                 status.Text = "Menyiapkan halaman aplikasi...";
-                using (var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan })
+                using (var client = StartupReadiness.CreateLocalClient())
                     await StartupReadiness.WaitForApplicationAsync(client, new Uri($"http://127.0.0.1:{AppPort}/login"),
                         () => ownedServices.TryGetValue("app", out var server) && server.HasExited,
                         message => { if (!shuttingDown) status.Text = message; }, TimeSpan.FromSeconds(30), startupCancellation.Token);
@@ -116,6 +116,7 @@ internal static class Program
                     else view.CoreWebView2.Navigate(e.Uri);
                 };
                 view.Source = new Uri($"http://127.0.0.1:{AppPort}/login"); status.Visible = false; view.Visible = true;
+                StartAutomationServices();
                 serviceMonitor.Start();
                 _ = ObserveWorkerStartupAsync();
             }
@@ -129,9 +130,13 @@ internal static class Program
             }
         }
 
-        private void StartAllServices()
+        private void StartApplicationServer()
         {
             Start("app", Php(root), ["artisan", "serve", "--host=127.0.0.1", $"--port={AppPort}"], root, automationKey);
+        }
+
+        private void StartAutomationServices()
+        {
             Start("scheduler", Php(root), ["artisan", "schedule:work", "--no-interaction"], root, automationKey);
             StartQueueWorker("release-automation,default", "release-queue-worker.pid", "release-worker.log", "release-worker-error.log");
             StartQueueWorker("release-automation,default", "release-queue-worker-2.pid", "release-worker.log", "release-worker-error.log");

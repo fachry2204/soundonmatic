@@ -62,7 +62,13 @@
                     if (capacity) capacity.textContent = `${status.release_workers ?? 0} pipeline worker · ${status.status_workers ?? 0} checker worker · ${status.browser_slots ?? 2} sesi browser tersedia.`;
                 })
                 .catch(() => { update('server-status', 'Server', false); update('worker-status', 'Browser', false); update('queue-status', 'Queue', false); });
-            window.setInterval(refresh, 5000);
+            // Schedule the next probe only after this one completes. Slow WMI
+            // discovery must not pile up requests on PHP's local server.
+            const poll = async () => {
+                await refresh();
+                window.setTimeout(poll, 5000);
+            };
+            poll();
         })();
     </script>
 </body>

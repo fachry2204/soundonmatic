@@ -54,7 +54,7 @@ await Check("closing the app cancels readiness without a startup error", async (
     catch (OperationCanceledException) { return; }
     throw new Exception("Cancellation was ignored.");
 });
-await Check("real local HTTP server is enough to open the application", async () =>
+await Check("cold local HTTP response beyond two seconds completes without queued probes", async () =>
 {
     var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
     listener.Start();
@@ -66,9 +66,10 @@ await Check("real local HTTP server is enough to open the application", async ()
             using var connection = await listener.AcceptTcpClientAsync();
             using var stream = connection.GetStream();
             await stream.ReadAsync(new byte[4096]);
+            await Task.Delay(2200);
             await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nLogin"));
         });
-        using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        using var client = StartupReadiness.CreateLocalClient();
         await StartupReadiness.WaitForApplicationAsync(client, new Uri($"http://127.0.0.1:{port}/login"), () => false, _ => { }, TimeSpan.FromSeconds(3));
         await response;
     }

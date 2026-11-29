@@ -5,6 +5,12 @@ namespace SoundMatic.Desktop;
 
 internal static class StartupReadiness
 {
+    // Local traffic must never go through a system proxy or VPN proxy.
+    internal static HttpClient CreateLocalClient() => new(new HttpClientHandler { UseProxy = false })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
     // Opening the application depends on HTTP health, not optional automation
     // workers. A listening TCP port alone does not prove Laravel is ready.
     internal static async Task WaitForApplicationAsync(HttpClient client, Uri address,
@@ -21,7 +27,7 @@ internal static class StartupReadiness
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             var remaining = timeout - timer.Elapsed;
             if (remaining <= TimeSpan.Zero) break;
-            attempt.CancelAfter(remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2));
+            attempt.CancelAfter(remaining < TimeSpan.FromSeconds(10) ? remaining : TimeSpan.FromSeconds(10));
             try
             {
                 using var response = await client.GetAsync(address, attempt.Token);

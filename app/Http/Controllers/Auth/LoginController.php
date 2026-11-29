@@ -15,9 +15,15 @@ use Illuminate\View\View;
 
 final class LoginController extends Controller
 {
-    public function create(LocalSystemManager $system): View
+    public function create(): View
     {
-        return view('auth.login', ['systemStatus' => $system->status()]);
+        // Rendering login must not wait for WMI/process discovery. The browser
+        // requests live worker status separately once the form is available.
+        return view('auth.login', ['systemStatus' => [
+            'server' => true, 'worker' => false, 'queues_online' => false,
+            'release_workers' => 0, 'status_workers' => 0,
+            'browser_slots' => (int) config('automation.browser_concurrency', 3),
+        ]]);
     }
 
     public function systemStatus(Request $request, LocalSystemManager $system): JsonResponse
