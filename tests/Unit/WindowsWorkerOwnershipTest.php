@@ -43,8 +43,16 @@ final class WindowsWorkerOwnershipTest extends TestCase
     {
         $stopped = ['server' => true, 'worker' => false, 'release_workers' => 0, 'status_workers' => 0, 'reject_workers' => 0];
         $this->assertTrue(LocalSystemManager::workersStopped($stopped));
-        foreach (['worker', 'release_workers', 'status_workers', 'reject_workers'] as $key) {
+        foreach (['worker', 'release_workers', 'status_workers', 'reject_workers', 'scheduler_workers'] as $key) {
             $this->assertFalse(LocalSystemManager::workersStopped([...$stopped, $key => 1]));
         }
+    }
+
+    public function test_scheduler_detection_is_limited_to_the_same_installation(): void
+    {
+        $this->assertTrue(LocalSystemManager::ownsSchedulerCommand('"C:\\Apps\\Soundfresh\\runtime\\php\\php.exe" artisan schedule:work', $this->root));
+        $this->assertTrue(LocalSystemManager::ownsSchedulerCommand('php "C:\\Apps\\Soundfresh\\artisan" schedule:run', $this->root));
+        $this->assertFalse(LocalSystemManager::ownsSchedulerCommand('php "C:\\OtherApp\\artisan" schedule:work', $this->root));
+        $this->assertFalse(LocalSystemManager::ownsSchedulerCommand('php "C:\\Apps\\Soundfresh\\artisan" serve', $this->root));
     }
 }

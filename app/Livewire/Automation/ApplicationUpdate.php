@@ -197,6 +197,9 @@ final class ApplicationUpdate extends Component
             if (! rename($temporaryPath, $path)) {
                 throw new \RuntimeException('File update tidak dapat disiapkan.');
             }
+            // Keep the update lock while verifying the final shutdown so no
+            // dashboard or automatic launcher can restart a worker here.
+            if (! $this->stopWorkersForUpdate()) return;
         } catch (Throwable $error) {
             if ($temporaryPath && is_file($temporaryPath)) {
                 @unlink($temporaryPath);
@@ -209,11 +212,6 @@ final class ApplicationUpdate extends Component
                 flock($lock, LOCK_UN);
                 fclose($lock);
             }
-        }
-
-        // Another window may have started work during a long download.
-        if (! $this->stopWorkersForUpdate()) {
-            return;
         }
 
         if (PHP_OS_FAMILY === 'Windows' && ! app()->runningUnitTests()) {

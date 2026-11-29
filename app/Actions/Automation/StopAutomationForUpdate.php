@@ -23,7 +23,7 @@ class StopAutomationForUpdate
         if (! LocalSystemManager::workersStopped($status)) {
             $active = [];
             if ($status['worker'] ?? false) $active[] = 'browser otomatis';
-            foreach (['release_workers' => 'upload', 'status_workers' => 'cek status', 'reject_workers' => 'Reject'] as $key => $label) {
+            foreach (['release_workers' => 'upload', 'status_workers' => 'cek status', 'reject_workers' => 'Reject', 'scheduler_workers' => 'penjadwal otomatis'] as $key => $label) {
                 if (($status[$key] ?? 0) > 0) $active[] = $label.' ('.$status[$key].')';
             }
             throw new RuntimeException('Worker masih aktif: '.implode(', ', $active).'.');

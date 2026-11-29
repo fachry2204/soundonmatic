@@ -21,6 +21,7 @@ final class RunAutomaticAutomation extends Command
 
     public function handle(): int
     {
+        if (\App\Services\Automation\LocalSystemManager::updateInProgress()) return self::SUCCESS;
         $setting = AutomationSetting::current();
         if (! $setting->automatic_run_enabled) {
             $this->components->info('Otomatis berjalan nonaktif.');

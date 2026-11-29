@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Cache;
 
 final class LocalSystemManager
 {
-    private ?string $processList = null;
+    private ?string $processSnapshot = null;
 
     /** Display-only snapshot. Lifecycle actions continue to use fresh checks. */
     public function displayStatus(): array
@@ -18,10 +18,10 @@ final class LocalSystemManager
         return Cache::remember('soundmatic.system-display:'.md5(base_path()), 3, fn () => $this->status());
     }
 
-    /** @return array{server: bool, worker: bool, release_workers: int, status_workers: int, reject_workers: int, queues_online: bool, worker_slots: int, browser_slots: int} */
+    /** @return array{server: bool, worker: bool, release_workers: int, status_workers: int, reject_workers: int, scheduler_workers: int, queues_online: bool, worker_slots: int, browser_slots: int} */
     public function status(): array
     {
-        $this->processList = null;
+        $this->processSnapshot = null;
         $releaseWorkers = $this->queueWorkerCount('release-automation');
         $statusWorkers = $this->queueWorkerCount('status-checks');
         $rejectWorkers = $this->queueWorkerCount('soundfresh-rejects');
@@ -32,6 +32,7 @@ final class LocalSystemManager
             'release_workers' => $releaseWorkers,
             'status_workers' => $statusWorkers,
             'reject_workers' => $rejectWorkers,
+            'scheduler_workers' => app()->environment('testing') || PHP_OS_FAMILY !== 'Windows' ? 0 : count($this->windowsSchedulerProcessIds()),
             'queues_online' => $releaseWorkers > 0 && $statusWorkers > 0,
             'worker_slots' => (int) config('automation.release_queue_workers', 3),
             'browser_slots' => (int) config('automation.browser_concurrency', 3),
@@ -44,6 +45,7 @@ final class LocalSystemManager
     /** @return array{server: bool, worker: bool, message: string} */
     public function start(): array
     {
+        $this->assertUpdateNotRunning();
         if (app()->environment('testing')) {
             return [...$this->status(), 'message' => 'Worker tidak dinyalakan pada lingkungan pengujian.'];
         }
@@ -92,6 +94,7 @@ final class LocalSystemManager
     /** Stop only the local browser worker process; the web server stays online. */
     public function stop(): array
     {
+        $this->processSnapshot = null;
         if (app()->environment('testing')) {
             return [...$this->status(), 'message' => 'Worker tidak dihentikan pada lingkungan pengujian.'];
         }
@@ -127,6 +130,7 @@ final class LocalSystemManager
     /** Start the durable Laravel queue workers used by collection, upload, verification, and checks. */
     public function startQueueWorkers(): void
     {
+        $this->assertUpdateNotRunning();
         if (app()->environment('testing') || PHP_OS_FAMILY !== 'Windows') {
             return;
         }
@@ -145,6 +149,7 @@ final class LocalSystemManager
     /** Start a dedicated consumer so confirmed rejections never wait behind status scans. */
     public function startRejectionWorker(): void
     {
+        $this->assertUpdateNotRunning();
         if (app()->environment('testing') || PHP_OS_FAMILY !== 'Windows') return;
         if (! $this->workerIsOnline()) {
             $this->startWorker();
@@ -162,6 +167,7 @@ final class LocalSystemManager
     /** Stop every local queue process for the requested queues, including an older process without a PID file. */
     public function stopQueueWorkers(?array $queues = null): void
     {
+        $this->processSnapshot = null;
         if (app()->environment('testing') || PHP_OS_FAMILY !== 'Windows') {
             return;
         }
@@ -194,9 +200,10 @@ final class LocalSystemManager
         }
     }
 
-    /** Stop the browser worker and both Laravel queue workers without stopping the web server. */
+    /** Stop the scheduler, browser, and all queue workers, preserving the web server. */
     public function stopAllWorkers(): array
     {
+        $this->stopScheduler();
         $this->stopQueueWorkers();
         $browser = $this->stop();
         $deadline = microtime(true) + 5;
@@ -214,7 +221,8 @@ final class LocalSystemManager
     public static function workersStopped(array $status): bool
     {
         return ! ($status['worker'] ?? false) && ($status['release_workers'] ?? 0) === 0
-            && ($status['status_workers'] ?? 0) === 0 && ($status['reject_workers'] ?? 0) === 0;
+            && ($status['status_workers'] ?? 0) === 0 && ($status['reject_workers'] ?? 0) === 0
+            && ($status['scheduler_workers'] ?? 0) === 0;
     }
 
     private function terminateWorkerProcess(int $pid): void
@@ -272,44 +280,104 @@ final class LocalSystemManager
             if (! is_file($pidFile)) continue;
             $pid = (int) trim((string) file_get_contents($pidFile));
             if ($pid < 1) continue;
-            $this->processList ??= (string) shell_exec('tasklist.exe /FO CSV /NH 2>NUL');
-            $output = $this->processList;
-            if (str_contains($output, '"'.$pid.'"') && ! str_contains(strtolower($output), 'no tasks are running')) $count++;
+            if (self::ownsQueueWorkerCommand($this->windowsProcessCommandLine($pid), base_path(), $queue)) $count++;
         }
         return $count ?: ($this->windowsQueueProcessExists($queue) ? 1 : 0);
     }
 
     private function windowsQueueProcessExists(string $queue): bool
     {
-        // The detached supervisor and Artisan child can stay healthy even if
-        // an older supervisor removes a freshly replaced PID file. WMIC is
-        // available on the supported Windows host and does not load the
-        // managed PowerShell runtime that is broken on this machine.
+        // Also find orphaned Artisan children without a surviving PID marker.
+        // The WMI fallback does not require optional WMIC or PowerShell.
         return $this->windowsQueueProcessIds($queue) !== [];
     }
 
     private function windowsProcessCommandLine(int $processId): string
     {
-        return (string) shell_exec(
-            'wmic.exe process where "ProcessId='.$processId.'" get CommandLine /value 2>NUL'
-        );
+        foreach (preg_split('/\n\s*\n/', $this->windowsProcessListing()) ?: [] as $record) {
+            if (preg_match('/^ProcessId='.preg_quote((string) $processId, '/').'$/m', $record)
+                && preg_match('/^CommandLine=(.*)$/m', $record, $command)) return $command[1];
+        }
+        return '';
+    }
+
+    private function windowsProcessListing(): string
+    {
+        if ($this->processSnapshot !== null) return $this->processSnapshot;
+        $commands = [
+            ['wmic.exe', 'process', 'where', "(name='node.exe' or name='php.exe')", 'get', 'CommandLine,ProcessId', '/format:list'],
+            ['cscript.exe', '//Nologo', '//U', resource_path('windows/process-snapshot.vbs')],
+        ];
+        foreach ($commands as $command) {
+            try {
+                $process = new Process($command);
+                $process->setTimeout(5)->run();
+                if (! $process->isSuccessful()) continue;
+                $output = $process->getOutput();
+                if (str_contains($output, "\0")) $output = mb_convert_encoding($output, 'UTF-8', 'UTF-16LE');
+                $output = str_replace(["\r", "\xEF\xBB\xBF"], '', $output);
+                if (preg_match('/^ProcessId=\d+$/m', $output)) return $this->processSnapshot = $output;
+            } catch (\Throwable $error) {
+                report($error);
+            }
+        }
+        throw new RuntimeException('Daftar proses Windows tidak dapat dibaca melalui WMIC maupun WMI. Worker belum aman dihentikan.');
+    }
+
+    public static function updateInProgress(): bool
+    {
+        $path = storage_path('app/updates/download.lock');
+        if (! is_file($path)) return false;
+        $handle = @fopen($path, 'c');
+        if (! is_resource($handle)) return true;
+        $available = flock($handle, LOCK_EX | LOCK_NB);
+        if ($available) flock($handle, LOCK_UN);
+        fclose($handle);
+        return ! $available;
+    }
+
+    private function assertUpdateNotRunning(): void
+    {
+        if (self::updateInProgress()) throw new RuntimeException('Pembaruan sedang berlangsung. Worker tidak dinyalakan sampai proses update selesai.');
+    }
+
+    public static function ownsSchedulerCommand(string $command, string $root): bool
+    {
+        $command = strtolower(str_replace('\\', '/', $command));
+        $root = strtolower(rtrim(str_replace('\\', '/', $root), '/'));
+        return (str_contains($command, $root.'/artisan') || str_contains($command, $root.'/runtime/php/php.exe'))
+            && preg_match('~(?:^|[\s"\'])schedule:(?:work|run)(?:[\s"\']|$)~', $command) === 1;
+    }
+
+    private function stopScheduler(): void
+    {
+        if (app()->environment('testing') || PHP_OS_FAMILY !== 'Windows') return;
+        $this->processSnapshot = null;
+        foreach ($this->windowsSchedulerProcessIds() as $pid) $this->terminateWorkerProcess($pid);
+    }
+
+    private function windowsSchedulerProcessIds(): array
+    {
+        $ids = [];
+        foreach (preg_split('/\n\s*\n/', $this->windowsProcessListing()) ?: [] as $record) {
+            if (preg_match('/^CommandLine=(.*)$/m', $record, $command)
+                && preg_match('/^ProcessId=(\d+)$/m', $record, $pid)
+                && self::ownsSchedulerCommand($command[1], base_path())) $ids[] = (int) $pid[1];
+        }
+        return $ids;
     }
 
     /** @return list<int> */
     private function windowsBrowserWorkerProcessIds(): array
     {
-        $output = (string) shell_exec(
-            'wmic.exe process where "name=\'node.exe\'" get CommandLine,ProcessId /format:list 2>NUL'
-        );
+        $output = $this->windowsProcessListing();
         return self::ownedProcessIds($output, base_path());
     }
 
     /** @return list<int> */
     private function windowsQueueProcessIds(string $queue): array
     {
-        $output = (string) shell_exec(
-            'wmic.exe process where "name=\'php.exe\'" get CommandLine,ProcessId /format:list 2>NUL'
-        );
+        $output = $this->windowsProcessListing();
 
         return self::ownedProcessIds($output, base_path(), $queue);
     }
