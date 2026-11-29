@@ -47,6 +47,7 @@ internal static class Program
         private bool recoveringServices;
         private bool shuttingDown;
         private bool closeApproved;
+        private readonly CancellationTokenSource startupCancellation = new();
 
         public MainWindow(string root)
         {
@@ -73,7 +74,11 @@ internal static class Program
                 RecoverInterruptedAutomation();
                 if (shuttingDown) return;
                 StartAllServices();
-                status.Text = "Menunggu service lokal..."; await WaitPort(AppPort); await WaitPort(WorkerPort); await WaitQueueWorker("release-automation"); await WaitQueueWorker("status-checks"); await WaitWebApplication();
+                status.Text = "Menyiapkan halaman aplikasi...";
+                using (var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan })
+                    await StartupReadiness.WaitForApplicationAsync(client, new Uri($"http://127.0.0.1:{AppPort}/login"),
+                        () => ownedServices.TryGetValue("app", out var server) && server.HasExited,
+                        message => { if (!shuttingDown) status.Text = message; }, TimeSpan.FromSeconds(30), startupCancellation.Token);
                 if (shuttingDown) return;
                 var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "storage", "app", "webview2"));
                 await view.EnsureCoreWebView2Async(environment);
@@ -112,9 +117,11 @@ internal static class Program
                 };
                 view.Source = new Uri($"http://127.0.0.1:{AppPort}/login"); status.Visible = false; view.Visible = true;
                 serviceMonitor.Start();
+                _ = ObserveWorkerStartupAsync();
             }
             catch (Exception e)
             {
+                if (shuttingDown) return;
                 SoundMatic.Diagnostics.ErrorData.Write(root, "system", e.ToString());
                 status.Text = "Soundfresh gagal dijalankan.\n\n" + e.Message;
                 File.WriteAllText(Path.Combine(root, "storage", "logs", "launcher-error.log"), e.ToString());
@@ -244,6 +251,7 @@ internal static class Program
         {
             if (shuttingDown) return;
             shuttingDown = true;
+            startupCancellation.Cancel();
             serviceMonitor.Stop();
             StopChildProcesses();
             StopOwnedServices();
@@ -363,8 +371,9 @@ internal static class Program
             {
                 try { return !Process.GetProcessById(pid).HasExited; } catch { try { File.Delete(pidFile); } catch { } }
             }
-            try { using var q = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='php.exe'"); return q.Get().Cast<ManagementObject>().Any(p => { var command = (string?)p["CommandLine"] ?? ""; return command.Contains("queue:work", StringComparison.OrdinalIgnoreCase) && command.Contains(queue, StringComparison.OrdinalIgnoreCase); }); }
-            catch { return false; }
+            // Do not block the UI thread on a synchronous WMI query. These
+            // markers were created by this launch and are only a readiness hint.
+            return false;
         }
         private void StartQueueWorker(string queue, string pidFileName, string outputLog, string errorLog)
         {
@@ -447,24 +456,27 @@ internal static class Program
             if (line is null) return;
             try { File.AppendAllText(path, line + Environment.NewLine); } catch { }
         }
-        private static async Task WaitPort(int port) { for (var i = 0; i < 90; i++) { if (PortOpen(port)) return; await Task.Delay(500); } throw new InvalidOperationException($"Service port {port} tidak aktif."); }
-        private async Task WaitQueueWorker(string queue) { for (var i = 0; i < 60; i++) { if (QueueRunning(queue)) return; await Task.Delay(500); } throw new InvalidOperationException($"Queue worker {queue} tidak aktif. Periksa file log worker di Pengaturan Platform."); }
-        private static async Task WaitWebApplication()
+        private async Task ObserveWorkerStartupAsync()
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            string lastFailure = "tidak memberikan respons";
-            for (var i = 0; i < 90; i++)
+            try
             {
-                try
+                var timer = Stopwatch.StartNew();
+                while (!shuttingDown && timer.Elapsed < TimeSpan.FromSeconds(30))
                 {
-                    using var response = await client.GetAsync($"http://127.0.0.1:{AppPort}/login");
-                    if ((int)response.StatusCode < 500) return;
-                    lastFailure = $"HTTP {(int)response.StatusCode}";
+                    if (PortOpen(WorkerPort) && QueueRunning("release-automation") && QueueRunning("status-checks") && QueueRunning("soundfresh-rejects")) return;
+                    await Task.Delay(500, startupCancellation.Token);
                 }
-                catch (Exception error) { lastFailure = error.Message; }
-                await Task.Delay(500);
+                if (shuttingDown) return;
+                var unavailable = new List<string>();
+                if (!PortOpen(WorkerPort)) unavailable.Add("browser (launcher-worker-error.log)");
+                foreach (var queue in new[] { "release-automation", "status-checks", "soundfresh-rejects" })
+                    if (!QueueRunning(queue)) unavailable.Add(queue);
+                if (unavailable.Count > 0)
+                    AppendLogLine(Path.Combine(root, "storage", "logs", "launcher-readiness.log"),
+                        $"{DateTimeOffset.Now:O} Halaman aplikasi sudah dibuka; worker belum siap: {string.Join(", ", unavailable)}. Periksa log worker di storage/logs, lalu nyalakan ulang melalui Pengaturan Platform.");
             }
-            throw new InvalidOperationException($"Server lokal aktif tetapi halaman aplikasi belum sehat ({lastFailure}). Periksa launcher-error.log.");
+            catch (OperationCanceledException) when (startupCancellation.IsCancellationRequested) { }
+            catch (Exception error) { SoundMatic.Diagnostics.ErrorData.Write(root, "system", "Pemeriksaan kesiapan worker: " + error.Message); }
         }
         private static bool PortOpen(int port) { try { using var c = new TcpClient(); return c.ConnectAsync("127.0.0.1", port).Wait(TimeSpan.FromMilliseconds(250)); } catch { return false; } }
         private static string Env(string path, string key) { var prefix = key + "="; var line = File.ReadLines(path).FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal)); return line is null ? "" : line[prefix.Length..].Trim().Trim('"'); }
