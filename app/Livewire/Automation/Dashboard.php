@@ -665,6 +665,7 @@ final class Dashboard extends Component
         $totalActiveWorkers = ($activeRunsCount > 0 ? 1 : 0) + ($activeJobsCount > 0 ? 1 : 0) + ($verificationActiveCount > 0 ? 1 : 0) + ($statusCheckActiveCount > 0 ? 1 : 0);
 
         return view('livewire.automation.dashboard', [
+            'completionSummary' => \App\Services\Automation\CompletionSummary::forRun($monitorRun, $releaseJobs),
             'runs' => $this->visibleRunsQuery()->latest()->withCount('releaseJobs')->limit(20)->get(),
             'releaseJobs' => $filteredReleaseJobs,
             'totalReleaseJobsCount' => $releaseJobs->count(),

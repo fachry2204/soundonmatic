@@ -5,6 +5,48 @@ use PHPUnit\Framework\TestCase;
 
 class ReadableReleaseErrorTest extends TestCase
 {
+    public function test_empty_lyrics_after_fill_are_explained_without_exposing_the_lyrics(): void
+    {
+        $result = ReadableReleaseError::explain('SOUNDON_FIELD_NOT_PERSISTED', 'SOUNDON_FIELD_NOT_PERSISTED:Lyrics:lirik_kosong_atau_berubah_setelah_diisi');
+        $this->assertSame('Lirik belum berhasil diisi di Aggregator', $result['title']);
+        $this->assertStringContainsString('kembali kosong', $result['reason']);
+        $this->assertStringContainsString('jangan membuat rilisan ganda', $result['action']);
+    }
+
+    public function test_calendar_lookup_timeout_is_not_automatically_blamed_on_a_popup(): void
+    {
+        $result = ReadableReleaseError::explain('UI_INTERACTION_TIMEOUT', 'locator.waitFor: Timeout .semi-datepicker-day[title="2026-12-11"]');
+        $this->assertStringContainsString('2026-12-11', $result['reason']);
+        $this->assertStringContainsString('belum memastikan', $result['reason']);
+        $this->assertStringNotContainsString('Tutup jendela', $result['action']);
+    }
+
+    public function test_disabled_calendar_date_has_a_specific_reason_without_changing_it_automatically(): void
+    {
+        $result = ReadableReleaseError::explain('SOUNDON_FORM_VALIDATION', 'calendar_date_unavailable:2026-12-11:disabled');
+        $this->assertStringContainsString('dinonaktifkan', $result['reason']);
+        $this->assertStringContainsString('tidak menggantinya', $result['action']);
+    }
+
+    public function test_selection_notice_is_an_automation_problem_not_bad_source_data(): void
+    {
+        $result = ReadableReleaseError::explain('UI_CHANGED', 'SOUNDON_UI_CHANGED:selection_updated_acknowledgement');
+        $this->assertStringContainsString('Selection updated', $result['reason']);
+        $this->assertStringContainsString('masalah interaksi otomasi', $result['reason']);
+        $this->assertStringNotContainsString('SOUNDON_', implode(' ', $result));
+    }
+
+    public function test_nested_unresolved_role_error_identifies_name_and_role_without_raw_options(): void
+    {
+        $result = ReadableReleaseError::explain('SOUNDON_REQUIRED_FIELD_UNRESOLVED',
+            'Isian: Production and additional contributors: Okhez [SOUNDON_ENTITY_MATCH_REQUIRED:Production and additional contributors:Okhez:role_unavailable:Mukhlis Pamungkas:available=Producer|Mixing Engineer]');
+        $this->assertStringContainsString('Okhez', $result['reason']);
+        $this->assertStringContainsString('Mukhlis Pamungkas', $result['reason']);
+        $this->assertStringContainsString('Production / Engineering', $result['action']);
+        $this->assertStringNotContainsString('available=', implode(' ', $result));
+        $this->assertStringContainsString('tetap Pending', $result['action']);
+    }
+
     public function test_reject_editor_error_is_distinct_from_upload_validation_and_does_not_expose_internal_url(): void
     {
         $message = ReadableReleaseError::soundfreshMessage('SOUNDFRESH_UI_CHANGED:reject_reason_input:url=https://cms.soundfresh.id/v2/admin/releases/4657');

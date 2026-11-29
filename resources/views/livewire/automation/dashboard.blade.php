@@ -2,6 +2,7 @@
     <x-automation-nav />
 
     <main class="page-shell">
+        <x-automation-completion :summary="$completionSummary" />
         @if ($configurationError)
             <div role="alert" class="mb-6 info-banner" style="border-color:#f2d49b;background:#fff9ec;color:#8c5a11">
                 <div><strong>Konfigurasi belum lengkap.</strong> {{ $configurationError }} <a class="font-semibold underline" href="{{ route('automation.sessions') }}">Buka Pengaturan</a></div>

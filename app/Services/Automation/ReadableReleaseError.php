@@ -27,6 +27,46 @@ final class ReadableReleaseError
     private static function explainOriginal(?string $code, ?string $message): array
     {
         $message = (string) $message;
+        if (str_contains($message, 'lyrics_input_missing_or_ambiguous')
+            || str_contains($message, 'SOUNDON_FIELD_NOT_PERSISTED:Lyrics:')) {
+            return [
+                'title' => 'Lirik belum berhasil diisi di Aggregator',
+                'reason' => 'Lirik tersedia, tetapi kolom Lirik/Lyrics pada track belum berhasil ditemukan secara pasti atau isinya kembali kosong/berubah setelah diisi. Sistem belum mengonfirmasi pengisian lirik berhasil.',
+                'action' => 'Gunakan versi perbaikan lalu tekan Retry. Sistem akan mempertahankan seluruh baris lirik dan memeriksa ulang kolom setelah diisi. Jika sudah ada draft, periksa dan lengkapi draft tersebut; jangan membuat rilisan ganda.',
+            ];
+        }
+        if (preg_match('/calendar_date_unavailable:(\d{4}-\d{2}-\d{2}):(disabled|not_rendered|interaction_failed)/', $message, $calendar)) {
+            return [
+                'title' => 'Tanggal belum dapat dipilih di kalender Aggregator',
+                'reason' => 'Sistem mencoba memilih tanggal '.$calendar[1].'. '.($calendar[2] === 'disabled'
+                    ? 'Tanggal tersebut terlihat tetapi dinonaktifkan oleh Aggregator, sehingga tidak dipaksa dipilih.'
+                    : 'Tanggal yang diminta belum berhasil ditampilkan atau diklik pada kalender. Ini belum membuktikan tanggal di Soundfresh salah.'),
+                'action' => $calendar[2] === 'disabled'
+                    ? 'Periksa ketentuan tanggal pada form Aggregator dan tanggal rilisan di Soundfresh. Ubah tanggal hanya jika memang tidak memenuhi ketentuan. Sistem tidak menggantinya dengan tanggal lain secara otomatis.'
+                    : 'Sistem sudah mencoba membuka ulang kalender. Tekan Retry setelah memakai versi perbaikan. Jika masih gagal, kirim tangkapan layar kalender yang terbuka beserta judul kolom tanggalnya. File audio tidak perlu diganti karena pesan ini.',
+            ];
+        }
+        if (str_contains($message, 'semi-datepicker-day') && preg_match('/(?:title|aria-label)=["\'](\d{4}-\d{2}-\d{2})/', $message, $calendar)) {
+            return [
+                'title' => 'Tanggal tidak ditemukan saat memilih kalender Aggregator',
+                'reason' => 'Sistem berhenti saat mencari tanggal '.$calendar[1].' di kalender Aggregator. Laporan ini belum memastikan apakah kalender menampilkan bulan lain, belum selesai dimuat, atau tanggal dinonaktifkan. Ini bukan bukti input Soundfresh salah.',
+                'action' => 'Gunakan versi perbaikan lalu tekan Retry. Sistem akan memeriksa bulan kalender dan tanggal lengkap sebelum mengeklik. Jika tetap gagal, kirim tangkapan layar kalender beserta nama kolom tanggalnya.',
+            ];
+        }
+        if (str_contains($message, 'SOUNDON_UI_CHANGED:selection_updated_')) {
+            return [
+                'title' => 'Pemberitahuan pilihan Aggregator belum tertutup',
+                'reason' => 'Proses berhenti saat menutup kotak informasi “Selection updated” (pilihan diperbarui) di Aggregator. Tombol konfirmasinya belum berhasil ditemukan atau kotaknya belum tertutup. Ini masalah interaksi otomasi, bukan bukti input Soundfresh salah atau file audio rusak.',
+                'action' => 'Gunakan versi perbaikan lalu tekan Retry. Sistem akan mencoba menutup pemberitahuan secara otomatis sebelum melanjutkan. Jika masih muncul, kirim tangkapan layar kotak tersebut beserta tombolnya agar penanganannya dapat disesuaikan.',
+            ];
+        }
+        if (preg_match('/SOUNDON_ENTITY_MATCH_REQUIRED:([^:\r\n]+):([^:\r\n]+):role_unavailable:([^:\r\n]+):available=/u', $message, $role)) {
+            return [
+                'title' => 'Peran kontributor tidak tersedia di Aggregator',
+                'reason' => 'Pada kredit produksi/kontributor, sistem membaca nama “'.trim($role[2]).'” dengan peran “'.trim($role[3]).'”. Peran tersebut tidak ditemukan dalam pilihan Aggregator. Pesan ini belum membuktikan nama kontributornya salah.',
+                'action' => 'Periksa pasangan nama dan peran pada bagian Production / Engineering atau Contributors di Soundfresh. Peran harus menjelaskan pekerjaan, misalnya Producer, Mixing Engineer, atau Mastering Engineer, sesuai kredit sebenarnya. Jika nama dan peran di Soundfresh sudah benar, kirim tangkapan layar bagian tersebut untuk memeriksa pembacaan data. Sistem tidak mengganti peran secara otomatis; draft belum dikonfirmasi berhasil dan status Soundfresh tetap Pending.',
+            ];
+        }
         if (in_array($code, ['UI_INTERACTION_TIMEOUT', 'UI_CHANGED'], true)
             || str_contains($message, 'entity_control_not_clickable')) {
             $field = null;

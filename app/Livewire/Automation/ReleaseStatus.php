@@ -601,6 +601,9 @@ final class ReleaseStatus extends Component
             ->firstWhere('soundfresh_verify_status', 'sending')?->release_title;
 
         return view('livewire.automation.release-status', [
+            'completionSummary' => \App\Services\Automation\CompletionSummary::forRun(
+                $latestStatusRunId ? AutomationRun::find($latestStatusRunId) : null,
+                $latestStatusRunId ? ReleaseJob::where('automation_run_id', $latestStatusRunId)->get() : collect(), true),
             'jobs' => $jobs,
             'selectableJobIds' => $selectableJobIds,
             'totalJobs' => (clone $metricQuery)->count(),

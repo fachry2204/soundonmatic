@@ -2,6 +2,7 @@
     <x-automation-nav />
 
     <main class="page-shell">
+        <x-automation-completion :summary="$completionSummary" />
         <section class="page-heading status-hero">
             <div>
 

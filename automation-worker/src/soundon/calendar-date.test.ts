@@ -3,6 +3,57 @@ import { chromium } from 'playwright';
 import { acknowledgeSelectionUpdated, continueWithCurrentReleaseDate, selectCalendarDate, setScopedTime, setTikTokPreRelease } from './draft-driver.js';
 
 describe('SoundOn calendar selection', () => {
+    it.each(['November 2026', 'November'])('navigates a delayed calendar with heading %s to the exact requested date', async heading => {
+        const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(`<input readonly onclick="document.querySelector('.semi-datepicker').hidden=false"><div class="semi-datepicker" hidden>
+                <div class="semi-datepicker-navigation-month">${heading}</div>
+                <button aria-label="Next month" onclick="setTimeout(()=>{document.querySelector('.semi-datepicker-navigation-month').textContent='December 2026';document.querySelector('#days').innerHTML='<div class=semi-datepicker-day title=2026-12-11 onclick=selectDate()>11</div>'},400)">Next</button>
+                <section id="days"><div class="semi-datepicker-day" title="2026-11-11" onclick="window.wrong=true">11</div></section></div>
+                <script>function selectDate(){document.querySelector('input').value='2026-12-11';document.querySelector('.semi-datepicker').hidden=true}</script>`);
+            expect(await selectCalendarDate(page.locator('input'), '2026-12-11')).toBe(true);
+            expect(await page.locator('input').inputValue()).toBe('2026-12-11');
+            expect(await page.evaluate(() => (window as any).wrong)).toBeUndefined();
+        } finally { await browser.close(); }
+    });
+
+    it('reports an unavailable target without clicking a same-number day in another month', async () => {
+        const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(`<input readonly onclick="document.querySelector('.semi-datepicker').hidden=false"><div class="semi-datepicker" hidden>
+                <div class="semi-datepicker-navigation-month">November 2026</div>
+                <div class="semi-datepicker-day" title="2026-11-11" onclick="window.wrong=true">11</div></div>`);
+            await expect(selectCalendarDate(page.locator('input'), '2026-12-11')).rejects.toThrow('calendar_date_unavailable:2026-12-11:not_rendered');
+            expect(await page.evaluate(() => (window as any).wrong)).toBeUndefined();
+            expect(await page.locator('input').inputValue()).toBe('');
+        } finally { await browser.close(); }
+    });
+
+    it.each(['Got it', 'OK', 'Mengerti'])('acknowledges %s in a sibling footer without changing metadata', async label => {
+        const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(`<input id="date" value="2026-12-08"><div class="semi-modal">
+                <div class="semi-modal-content"><h2>Selection updated</h2></div>
+                <div class="semi-modal-footer"><button onclick="this.closest('.semi-modal').remove()">${label}</button></div></div>`);
+            await acknowledgeSelectionUpdated(page);
+            expect(await page.locator('.semi-modal').count()).toBe(0);
+            expect(await page.locator('#date').inputValue()).toBe('2026-12-08');
+        } finally { await browser.close(); }
+    });
+
+    it('accepts a notice that disappears before its acknowledgement renders', async () => {
+        const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+        try {
+            const page = await browser.newPage();
+            await page.setContent('<div class="semi-modal"><h2>Selection updated</h2></div>');
+            await page.evaluate(() => setTimeout(() => document.querySelector('.semi-modal')?.remove(), 200));
+            await expect(acknowledgeSelectionUpdated(page)).resolves.toBeUndefined();
+        } finally { await browser.close(); }
+    }, 15000);
+
     it.each([false, true])('acknowledges Selection updated and preserves the date (late notice: %s)', async late => {
         const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
         try {
@@ -121,7 +172,7 @@ describe('SoundOn calendar selection', () => {
                 <div><span>Pre-release time</span><button role="combobox">Choose time</button></div></article>
                 <div class="semi-datepicker" hidden><div class="semi-datepicker-navigation-month">Dec 2026</div>
                 <div class="semi-datepicker-day semi-datepicker-day-disabled" title="2026-12-02">2</div></div>`);
-            await expect(setTikTokPreRelease(page, '2026-12-02')).rejects.toThrow('SOUNDON_FIELD_NOT_PERSISTED:Pre-release date');
+            await expect(setTikTokPreRelease(page, '2026-12-02')).rejects.toThrow('calendar_date_unavailable:2026-12-02:disabled');
             expect(await page.locator('input[readonly]').inputValue()).toBe('');
             expect(await page.getByRole('combobox').innerText()).toBe('Choose time');
         } finally { await browser.close(); }
@@ -220,7 +271,7 @@ describe('SoundOn calendar selection', () => {
                 <div class="semi-datepicker-navigation-month">Nov 2026</div>
                 <div class="semi-datepicker-day" title="2026-10-27" onclick="window.wrong=true">27</div>
                 <div class="semi-datepicker-day" title="2026-11-27" aria-disabled="true" onclick="window.wrong=true">27</div></div>`);
-            expect(await selectCalendarDate(page.locator('input'), '2026-11-27')).toBe(false);
+            await expect(selectCalendarDate(page.locator('input'), '2026-11-27')).rejects.toThrow('calendar_date_unavailable:2026-11-27:disabled');
             expect(await page.evaluate(() => (window as any).wrong)).toBeUndefined();
         } finally { await browser.close(); }
     }, 10000);

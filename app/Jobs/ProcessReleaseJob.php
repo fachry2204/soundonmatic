@@ -96,7 +96,7 @@ final class ProcessReleaseJob implements ShouldQueue
             $worker->prepareAttempt($job->id);
             $this->progress($job, 8, 'Memulai rilisan dan menyiapkan sesi platform');
             $metadata = $this->reusableMetadata($job);
-            if ($metadata !== null && ! $job->soundon_draft_id && ! ($metadata['_lyrics_refresh_checked'] ?? false) && collect($metadata['tracks'])->contains(
+            if ($metadata !== null && ! $job->soundon_draft_id && collect($metadata['tracks'])->contains(
                 fn ($track): bool => ! ($track['instrumental'] ?? false) && blank($track['lyrics'] ?? null)
             )) {
                 $this->progress($job, 12, 'Memperbarui lirik track dari Soundfresh');

@@ -111,10 +111,14 @@ export async function extractTrackLyrics(track: Locator): Promise<string | null>
     if (result === null) {
         try { await toggle.click({ timeout: 8_000 }); }
         catch { throw new Error('SOUNDFRESH_UI_CHANGED:lyrics_toggle_not_visible'); }
+    }
+    // Soundfresh may reveal the box before its text arrives. A visible but
+    // empty box is not yet evidence that this track has no lyrics.
+    if (!result) {
         const deadline = Date.now() + 5_000;
         do {
             result = await readLyrics();
-            if (result !== null) break;
+            if (result) break;
             await track.page().waitForTimeout(100);
         } while (Date.now() < deadline);
     }
@@ -251,7 +255,7 @@ async function extractSoundfreshDetail(
                 const cells = Array.from(row.querySelectorAll(":scope > td"));
                 if (cells.length < 2) continue;
                 const key = text(cells[0]);
-                const value = /^primary artists?$/i.test(key)
+                const value = /^(?:primary artists?|featured artists?|contributors|production\s*\/\s*engineering|authors?|songwriters?)$/i.test(key)
                     ? primaryArtistText(cells[1])
                     : text(cells[1]);
                 if (key && value && (!values[key] || values[key].trim() === ""))
@@ -289,7 +293,7 @@ async function extractSoundfreshDetail(
             const cells = Array.from(row.querySelectorAll(":scope > td"));
             if (cells.length < 2) continue;
             const key = text(cells[0]);
-            const value = /^primary artists?$/i.test(key)
+            const value = /^(?:primary artists?|featured artists?|contributors|production\s*\/\s*engineering|authors?|songwriters?)$/i.test(key)
                 ? primaryArtistText(cells[1])
                 : text(cells[1]);
             if (
