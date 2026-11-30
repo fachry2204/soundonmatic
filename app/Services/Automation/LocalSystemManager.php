@@ -509,7 +509,7 @@ final class LocalSystemManager
                 .' > '.$this->quoteWindowsArgument($outputLog)
                 .' 2> '.$this->quoteWindowsArgument($errorLog),
         );
-        $process = new Process(['cmd.exe', '/D', '/S', '/C', $launcher], base_path());
+        $process = new Process(['cmd.exe', '/D', '/S', '/C', 'call', $launcher], base_path());
         $process->setTimeout(15)->mustRun();
     }
 
@@ -527,7 +527,7 @@ final class LocalSystemManager
                 .' 2> '.$this->quoteWindowsArgument($errorLog),
         );
 
-        $process = new Process(['cmd.exe', '/D', '/S', '/C', $launcher], base_path());
+        $process = new Process(['cmd.exe', '/D', '/S', '/C', 'call', $launcher], base_path());
         $process->setTimeout(15)->mustRun();
     }
 

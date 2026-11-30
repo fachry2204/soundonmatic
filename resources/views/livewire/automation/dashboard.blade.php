@@ -413,7 +413,7 @@
                     </div>
                     @can('automation.run')
                         <div class="mt-4 flex items-center gap-2 pt-3 border-t border-slate-100">
-                            <button type="button" wire:click="startWorkerProcess" wire:loading.attr="disabled" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#f0fdf4;border-color:#bbf7d0;color:#15803d;font-weight:600;">
+                            <button type="button" wire:click="startWorkerProcess" wire:loading.attr="disabled" wire:target="startWorkerProcess,stopWorkerProcess,startQueueWorker,stopQueueWorker,startCheckWorker,stopCheckWorker,stopAllWorkers,start" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#f0fdf4;border-color:#bbf7d0;color:#15803d;font-weight:600;">
                                 <span>Jalankan Worker</span>
                             </button>
                             <button type="button" wire:click="stopWorkerProcess" wire:loading.attr="disabled" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#fef2f2;border-color:#fecaca;color:#b91c1c;font-weight:600;">
@@ -438,7 +438,7 @@
                     </div>
                     @can('automation.run')
                         <div class="mt-4 flex items-center gap-2 pt-3 border-t border-slate-100">
-                            <button type="button" wire:click="startQueueWorker" wire:loading.attr="disabled" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#f0fdf4;border-color:#bbf7d0;color:#15803d;font-weight:600;">
+                            <button type="button" wire:click="startQueueWorker" wire:loading.attr="disabled" wire:target="startWorkerProcess,stopWorkerProcess,startQueueWorker,stopQueueWorker,startCheckWorker,stopCheckWorker,stopAllWorkers,start" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#f0fdf4;border-color:#bbf7d0;color:#15803d;font-weight:600;">
                                 <span>Jalankan Antrean</span>
                             </button>
                             <button type="button" wire:click="stopQueueWorker" wire:loading.attr="disabled" class="secondary-button text-xs py-1.5 px-3 flex-1 flex items-center justify-center gap-1" style="background:#fef2f2;border-color:#fecaca;color:#b91c1c;font-weight:600;">

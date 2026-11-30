@@ -75,7 +75,37 @@ await Check("cold local HTTP response beyond two seconds completes without queue
     }
     finally { listener.Stop(); }
 });
-Console.WriteLine($"{passed} startup checks passed.");
+if (OperatingSystem.IsWindows())
+{
+    await Check("native command line inspection works without WMI or scripts", () =>
+    {
+        var command = NativeProcessSnapshot.CommandLine(Environment.ProcessId);
+        if (!command.Contains(Path.GetFileNameWithoutExtension(Environment.ProcessPath!), StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Native query did not identify the test process.");
+        return Task.CompletedTask;
+    });
+    await Check("native snapshot is complete and has valid process records", () =>
+    {
+        using var json = System.Text.Json.JsonDocument.Parse(NativeProcessSnapshot.Read());
+        if (!json.RootElement.GetProperty("complete").GetBoolean()) throw new Exception("Incomplete snapshot");
+        foreach (var process in json.RootElement.GetProperty("processes").EnumerateArray())
+            if (process.GetProperty("pid").GetInt32() < 1 || string.IsNullOrWhiteSpace(process.GetProperty("commandLine").GetString()))
+                throw new Exception("Invalid snapshot record");
+        return Task.CompletedTask;
+    });
+    await Check("native output never overwrites an existing file", () =>
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "preserve");
+            if (NativeProcessSnapshot.Write(path) == 0 || File.ReadAllText(path) != "preserve") throw new Exception("Existing file overwritten");
+        }
+        finally { File.Delete(path); }
+        return Task.CompletedTask;
+    });
+}
+Console.WriteLine($"{passed} desktop checks passed.");
 
 sealed class FakeHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> response) : HttpMessageHandler
 {

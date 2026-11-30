@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../desktop/StartupReadiness.cs" Link="StartupReadiness.cs" />
+    <Compile Include="../desktop/NativeProcessSnapshot.cs" Link="NativeProcessSnapshot.cs" />
   </ItemGroup>
 </Project>

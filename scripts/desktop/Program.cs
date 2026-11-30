@@ -15,6 +15,13 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // Headless process inspection must run before WinForms/WebView or the
+        // singleton check, including while the desktop application is open.
+        if (args.Length == 2 && args[0] == "--process-snapshot")
+        {
+            Environment.ExitCode = NativeProcessSnapshot.Write(args[1]);
+            return;
+        }
         ApplicationConfiguration.Initialize();
         var root = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
@@ -398,7 +405,7 @@ internal static class Program
                 + " 2> " + QuoteForCmd(Path.Combine(logs, errorLog));
             File.WriteAllText(launcher, "@echo off\r\n" + command + "\r\n");
             var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec")!) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
-            info.ArgumentList.Add("/D"); info.ArgumentList.Add("/S"); info.ArgumentList.Add("/C"); info.ArgumentList.Add(launcher);
+            info.ArgumentList.Add("/D"); info.ArgumentList.Add("/S"); info.ArgumentList.Add("/C"); info.ArgumentList.Add("call"); info.ArgumentList.Add(launcher);
             info.Environment["AUTOMATION_HMAC_KEY"] = automationKey;
             info.Environment["PLAYWRIGHT_SERVICE_URL"] = $"http://127.0.0.1:{WorkerPort}";
             info.Environment["PLAYWRIGHT_CHROMIUM_EXECUTABLE"] = browserExecutable;
