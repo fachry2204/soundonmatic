@@ -15,7 +15,23 @@ final class LocalSystemManager
     /** Display-only snapshot. Lifecycle actions continue to use fresh checks. */
     public function displayStatus(): array
     {
-        return Cache::remember('soundmatic.system-display:'.md5(base_path()), 3, fn () => $this->status());
+        return Cache::remember('soundmatic.system-display:'.md5(base_path()), 3, function () {
+            try {
+                return $this->status();
+            } catch (\App\Exceptions\ProcessInspectionUnavailable $error) {
+                // A monitoring failure must not take the dashboard down. Do
+                // not reuse this partial result for lifecycle/update decisions.
+                report($error);
+                return [
+                    'server' => $this->serverIsOnline(), 'worker' => $this->workerIsOnline(),
+                    'release_workers' => null, 'status_workers' => null, 'reject_workers' => null,
+                    'scheduler_workers' => null, 'queues_online' => null,
+                    'worker_slots' => (int) config('automation.release_queue_workers', 3),
+                    'browser_slots' => (int) config('automation.browser_concurrency', 3),
+                    'status_error' => 'Status worker belum dapat diperiksa karena Windows tidak memberikan daftar proses. Jumlah worker belum diketahui. Halaman tetap dapat digunakan; update menunggu sampai penghentian worker dapat dipastikan.',
+                ];
+            }
+        });
     }
 
     /** @return array{server: bool, worker: bool, release_workers: int, status_workers: int, reject_workers: int, scheduler_workers: int, queues_online: bool, worker_slots: int, browser_slots: int} */
@@ -220,6 +236,7 @@ final class LocalSystemManager
 
     public static function workersStopped(array $status): bool
     {
+        if (! empty($status['status_error'])) return false;
         return ! ($status['worker'] ?? false) && ($status['release_workers'] ?? 0) === 0
             && ($status['status_workers'] ?? 0) === 0 && ($status['reject_workers'] ?? 0) === 0
             && ($status['scheduler_workers'] ?? 0) === 0;
@@ -304,24 +321,7 @@ final class LocalSystemManager
     private function windowsProcessListing(): string
     {
         if ($this->processSnapshot !== null) return $this->processSnapshot;
-        $commands = [
-            ['wmic.exe', 'process', 'where', "(name='node.exe' or name='php.exe')", 'get', 'CommandLine,ProcessId', '/format:list'],
-            ['cscript.exe', '//Nologo', '//U', resource_path('windows/process-snapshot.vbs')],
-        ];
-        foreach ($commands as $command) {
-            try {
-                $process = new Process($command);
-                $process->setTimeout(5)->run();
-                if (! $process->isSuccessful()) continue;
-                $output = $process->getOutput();
-                if (str_contains($output, "\0")) $output = mb_convert_encoding($output, 'UTF-8', 'UTF-16LE');
-                $output = str_replace(["\r", "\xEF\xBB\xBF"], '', $output);
-                if (preg_match('/^ProcessId=\d+$/m', $output)) return $this->processSnapshot = $output;
-            } catch (\Throwable $error) {
-                report($error);
-            }
-        }
-        throw new RuntimeException('Daftar proses Windows tidak dapat dibaca melalui WMIC maupun WMI. Worker belum aman dihentikan.');
+        return $this->processSnapshot = app(WindowsProcessInspector::class)->read();
     }
 
     public static function updateInProgress(): bool

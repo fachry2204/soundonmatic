@@ -58,8 +58,12 @@
                     update('server-status', 'Server', !!status.server);
                     update('worker-status', 'Browser', !!status.worker);
                     update('queue-status', 'Queue', !!status.queues_online);
+                    if (status.status_error) {
+                        document.getElementById('queue-status').textContent = 'Queue: Belum diketahui';
+                        document.getElementById('queue-status').className = 'rounded-full px-2.5 py-1 bg-amber-50 text-amber-800';
+                    }
                     const capacity = document.getElementById('worker-capacity');
-                    if (capacity) capacity.textContent = `${status.release_workers ?? 0} pipeline worker · ${status.status_workers ?? 0} checker worker · ${status.browser_slots ?? 2} sesi browser tersedia.`;
+                    if (capacity) capacity.textContent = status.status_error || `${status.release_workers ?? 0} pipeline worker · ${status.status_workers ?? 0} checker worker · ${status.browser_slots ?? 2} sesi browser tersedia.`;
                 })
                 .catch(() => { update('server-status', 'Server', false); update('worker-status', 'Browser', false); update('queue-status', 'Queue', false); });
             // Schedule the next probe only after this one completes. Slow WMI

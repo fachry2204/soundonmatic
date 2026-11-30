@@ -3,6 +3,9 @@
 
     <main class="page-shell">
         <x-automation-completion :summary="$completionSummary" />
+        @if (!empty($systemStatus['status_error']))
+            <div role="alert" class="mb-6 info-banner"><div><strong>Pemeriksaan worker terganggu.</strong> {{ $systemStatus['status_error'] }}</div></div>
+        @endif
         @if ($configurationError)
             <div role="alert" class="mb-6 info-banner" style="border-color:#f2d49b;background:#fff9ec;color:#8c5a11">
                 <div><strong>Konfigurasi belum lengkap.</strong> {{ $configurationError }} <a class="font-semibold underline" href="{{ route('automation.sessions') }}">Buka Pengaturan</a></div>
@@ -618,8 +621,8 @@
                     </div>
                     <dl class="mt-5 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-[11px] text-slate-500">
                         <div><dt>Browser</dt><dd class="mt-1 font-semibold {{ $systemStatus['worker'] ? 'text-emerald-700' : 'text-red-600' }}">{{ $systemStatus['worker'] ? 'Online' : 'Offline' }}</dd></div>
-                        <div><dt>Pipeline</dt><dd class="mt-1 font-semibold {{ $systemStatus['release_workers'] > 0 ? 'text-emerald-700' : 'text-slate-500' }}">{{ $systemStatus['release_workers'] > 0 ? 'Aktif' : 'Berhenti' }}</dd></div>
-                        <div><dt>Checker</dt><dd class="mt-1 font-semibold {{ $systemStatus['status_workers'] > 0 ? 'text-emerald-700' : 'text-slate-500' }}">{{ $systemStatus['status_workers'] > 0 ? 'Aktif' : 'Berhenti' }}</dd></div>
+                        <div><dt>Pipeline</dt><dd class="mt-1 font-semibold {{ $systemStatus['release_workers'] > 0 ? 'text-emerald-700' : 'text-slate-500' }}">{{ $systemStatus['release_workers'] === null ? 'Belum diketahui' : ($systemStatus['release_workers'] > 0 ? 'Aktif' : 'Berhenti') }}</dd></div>
+                        <div><dt>Checker</dt><dd class="mt-1 font-semibold {{ $systemStatus['status_workers'] > 0 ? 'text-emerald-700' : 'text-slate-500' }}">{{ $systemStatus['status_workers'] === null ? 'Belum diketahui' : ($systemStatus['status_workers'] > 0 ? 'Aktif' : 'Berhenti') }}</dd></div>
                     </dl>
                     <div class="mt-5 flex justify-end">
                         <button type="button" wire:click="closeWorkerOperationModal" class="primary-button">Mengerti</button>

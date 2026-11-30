@@ -30,7 +30,7 @@ final class LoginController extends Controller
     {
         $this->ensureLocalRequest($request);
 
-        return response()->json($system->status());
+        return response()->json($system->displayStatus());
     }
 
     public function startSystem(Request $request, LocalSystemManager $system): RedirectResponse

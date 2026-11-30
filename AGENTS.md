@@ -5,9 +5,7 @@ business logic, and uncommitted work. Setup does not authorize redesigning pages
 Obtain user approval before the first application-page design change; an explicit
 request to change an existing interface authorizes work within that scope.
 
-For UI/UX work, read
-`C:/Users/Administrator/.codex/skills/notaris-premium-design/SKILL.md` and its
-relevant references. Use `ui-ux-pro-max` for supporting guidance without
+For UI/UX work, use the existing `ui-ux-pro-max` skill without
 installing duplicate skills. Soundfresh keeps its own brand; Notaris Digital's
 Ivory and Gold identity applies only to Notaris Digital.
 
