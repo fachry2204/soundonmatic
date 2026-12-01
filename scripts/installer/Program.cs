@@ -97,6 +97,13 @@ internal static class Program
                 var payload = Path.Combine(temp, "payload.7z"); var sevenZip = Path.Combine(temp, "7z.exe"); var sevenZipLibrary = Path.Combine(temp, "7z.dll");
                 ExtractResource("SoundOnMatic.payload.7z", payload); ExtractResource("SoundOnMatic.7z.exe", sevenZip); ExtractResource("SoundOnMatic.7z.dll", sevenZipLibrary);
                 await Run(sevenZip, $"x -y -o\"{target}\" \"{payload}\"", temp);
+                // Compiled Laravel config from the previous install can name providers
+                // that the new vendor no longer ships (for example laravel/pail).
+                // The payload carries no bootstrap/cache files, so remove the stale ones.
+                var bootstrapCache = Path.Combine(target, "bootstrap", "cache");
+                if (Directory.Exists(bootstrapCache))
+                    foreach (var cacheFile in Directory.GetFiles(bootstrapCache, "*.php"))
+                        File.Delete(cacheFile);
                 status.Text = "Menyiapkan database dan akun awal...";
                 Log(status.Text);
                 PrepareConfiguration(target, isNewInstallation);

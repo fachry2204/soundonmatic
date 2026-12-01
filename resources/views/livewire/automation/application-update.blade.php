@@ -118,6 +118,7 @@
     <script>
         $wire.on('soundmatic-update-ready', ({ path }) => {
             if (!window.chrome?.webview || typeof path !== 'string' || path.length === 0) {
+                $wire.call('updateHandoffFailed');
                 return;
             }
 

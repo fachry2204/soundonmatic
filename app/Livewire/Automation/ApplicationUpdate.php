@@ -379,6 +379,18 @@ final class ApplicationUpdate extends Component
 
     private ?string $assetDigest = null;
 
+    /**
+     * The installer was downloaded, but the browser page has no desktop bridge to
+     * hand it to SoundMatic.exe (for example when the app is opened in a normal
+     * browser). Re-enable the button and say what to do instead of stalling silently.
+     */
+    public function updateHandoffFailed(): void
+    {
+        Gate::authorize('sessions.manage');
+        $this->installStarted = false;
+        $this->message = 'Update belum bisa dipasang dari browser. Buka Soundfresh lewat aplikasi desktop SoundMatic, lalu tekan Update Sistem lagi. Installer sudah diunduh dan tidak perlu diunduh ulang.';
+    }
+
     public function dismissPopup(): void
     {
         Gate::authorize('sessions.manage');
