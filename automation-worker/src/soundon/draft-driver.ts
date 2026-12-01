@@ -7,6 +7,7 @@ import { findDraft } from "./draft-finder.js";
 import { navigateToReadPage } from '../browser/navigation.js';
 import { orderedAlbumTracks, assertAlbumOrder } from "./album-order.js";
 import { confirmAlbumDraft } from './album-draft-confirmation.js';
+import { markStep } from "./step-tracker.js";
 
 const forbidden = /submit|publish|distribute|send for review|release now/i;
 const entityResultTimeout = 20_000;
@@ -447,6 +448,7 @@ async function createKnownSoundOnDraft(
         throw new Error("DANGEROUS_SELECTOR_BLOCKED");
 
     assertNoSkippedFields(page);
+    markStep(page, "save_draft");
     await resilientClick(save);
     await page.waitForTimeout(3_000);
     await assertNoValidationErrors(page, 10_000);
@@ -481,6 +483,7 @@ async function createKnownSoundOnAlbumDraft(
     const stage = (next: string) => {
         console.info(JSON.stringify({ event: 'album_stage', release: metadata.title, stage: stageName, elapsed_ms: Date.now() - stageStarted, next }));
         stageName = next;
+        markStep(page, `album_stage:${next}`);
         stageStarted = Date.now();
     };
     await openAlbumReleaseForm(page);
@@ -663,6 +666,7 @@ async function createKnownSoundOnAlbumDraft(
 }
 
 export async function selectAlbumTrack(page: Page, filename: string): Promise<void> {
+    markStep(page, `album_track:${filename}`);
     const cards = page.locator("details").filter({ has: page.locator('[data-formik-id^="tracks."][data-formik-id$=".title"]') });
     const target = cards.filter({ has: page.locator("summary").getByText(filename, { exact: true }) });
     if (await target.count() !== 1) throw new Error(`SOUNDON_UI_CHANGED:album_track_panel:${filename}`);
@@ -1043,6 +1047,7 @@ async function setContributorWithFallback(
 }
 
 export async function advanceWizardStep(page: Page): Promise<void> {
+    markStep(page, "wizard_next");
     const next = page.getByRole("button", {
         name: "Next",
         exact: true,
@@ -1189,6 +1194,7 @@ export async function setRightsHolderDefaults(page: Page, recordLabelRequired = 
 }
 
 export async function setTrackLyrics(page: Page, lyrics: string): Promise<void> {
+    markStep(page, "lyrics");
     const value = lyrics.replace(/\r\n?/g, '\n');
     if (!value.trim()) return;
     if (value.length > 20000) throw new Error('SOUNDON_FORM_VALIDATION:lyrics_too_long:limit=20000');
@@ -1229,6 +1235,7 @@ export async function setTextField(
     value: string,
     optional = false,
 ): Promise<void> {
+    markStep(page, `field:${label}`);
     if (!value && optional) return;
 
     // A failed/slow optional entity submit can leave SoundOn's legacy modal
@@ -1298,6 +1305,7 @@ export async function setPublisherField(
     value = "Soundfresh.ID",
     optional = false,
 ): Promise<void> {
+    markStep(page, "publisher");
     const container = await fieldContainer(page, "Publisher", optional);
     if (!container) return;
     const persisted = container.getByText(value, { exact: true });
@@ -1379,6 +1387,7 @@ export async function enableStandardMonetization(
     preReleaseDate = "",
     optionalStep = false,
 ): Promise<void> {
+    markStep(page, "monetization");
     const normalizedText = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
     const findVisibleText = async (label: string): Promise<Locator | null> => {
         const exact = page.getByText(label, { exact: true }).filter({ visible: true });
@@ -1532,6 +1541,7 @@ export async function setTikTokPreRelease(
     page: Page,
     preReleaseDate: string,
 ): Promise<void> {
+    markStep(page, "tiktok_pre_release");
     const heading = page
         .getByText("TikTok pre-release", { exact: true })
         .filter({ visible: true })
@@ -2065,6 +2075,7 @@ export async function setChoiceField(
     value: string,
     optional = false,
 ): Promise<void> {
+    markStep(page, `choice:${label}`);
     if (!value && optional) return;
     const container = await fieldContainer(page, label, optional);
     if (!container) return;

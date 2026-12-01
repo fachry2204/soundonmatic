@@ -11,6 +11,7 @@ use App\Enums\AutomationRunStatus;
 use App\Enums\Platform;
 use App\Enums\ReleaseCheckpoint;
 use App\Enums\ReleaseJobStatus;
+use App\Exceptions\WorkerStepFailure;
 use App\Models\AutomationEvent;
 use App\Models\AutomationRun;
 use App\Models\ReleaseJob as Release;
@@ -320,6 +321,12 @@ final class ProcessReleaseJob implements ShouldQueue
                 ? collect($e->errors())->flatten()->implode(' ')
                 : $e->getMessage();
             $message = $this->humanErrorMessage($classification['code'], $rawError);
+            // Tell the operator which SoundOn step was active when the worker
+            // stopped, so a rejected upload can be traced without the worker log.
+            $location = $e instanceof WorkerStepFailure ? $e->locationSummary() : null;
+            if ($location !== null) {
+                $message = trim($message.' '.$location);
+            }
             if ($classification['disposition'] === 'needs_attention') {
                 $job->update(['status' => ReleaseJobStatus::NeedsAttention, 'error_code' => $classification['code'], 'error_message' => $message]);
                 $this->event($job, 'release_needs_attention', $message);

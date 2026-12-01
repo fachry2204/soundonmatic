@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Automation;
 
+use App\Exceptions\WorkerStepFailure;
 use App\Models\AutomationAccount;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\PendingRequest;
@@ -301,6 +302,20 @@ final class PlaywrightClient
                 && in_array(strtolower($workerError), ['internal server error', 'error'], true)
             ) {
                 $workerError = $workerMessage;
+            }
+
+            $step = $response->json('step');
+            if (is_string($step) && $step !== '') {
+                $recent = $response->json('recent_steps');
+                $screenshot = $response->json('screenshot');
+
+                throw new WorkerStepFailure(
+                    $workerError,
+                    $response->status(),
+                    $step,
+                    is_array($recent) ? array_values(array_filter($recent, 'is_string')) : [],
+                    is_string($screenshot) ? $screenshot : null,
+                );
             }
 
             throw new RuntimeException($workerError, $response->status());

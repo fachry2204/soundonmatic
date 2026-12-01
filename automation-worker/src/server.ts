@@ -12,6 +12,7 @@ import { extractRelease, extractReleaseLyrics } from "./soundfresh/extract.js";
 import { earliestReleaseFirst, uploadedAtIso } from './soundfresh/pending-order.js';
 import { advanceWizardStep, createDraft, enableStandardMonetization, setChoiceField, setPublisherField, setScopedRadio, setSearchField, setTextField, setTikTokPreRelease } from "./soundon/draft-driver.js";
 import { findDraft, findDrafts } from "./soundon/draft-finder.js";
+import { currentStep, recentSteps } from "./soundon/step-tracker.js";
 import { reserveDraftCreation } from './soundon/draft-creation-guard.js';
 import { dismissSoundOnTwoStepPrompt, sessionStateOnPage, waitForSessionStateOnPage } from './browser/session-validation.js';
 import { findReleaseStatuses } from "./soundon/release-status-finder.js";
@@ -709,11 +710,18 @@ app.post("/v1/soundon/drafts/create", async (req, reply) => {
         } catch (error) {
             const code =
                 error instanceof Error ? error.message : "DRAFT_SAVE_FAILED";
-            await screenshot(page, "soundon-draft-error").catch(() => undefined);
-            req.log.warn({ code }, "SoundOn draft creation failed");
+            const screenshotPath = await screenshot(page, "soundon-draft-error").catch(() => undefined);
+            const step = currentStep(page);
+            req.log.warn({ code, step }, "SoundOn draft creation failed");
             return reply
                 .code(code.includes("DANGEROUS") ? 403 : 501)
-                .send({ success: false, error: code });
+                .send({
+                    success: false,
+                    error: code,
+                    step,
+                    recent_steps: recentSteps(page),
+                    screenshot: screenshotPath ?? null,
+                });
         }
     } finally {
         activeSoundOnPages.delete(id);
