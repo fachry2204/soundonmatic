@@ -295,4 +295,79 @@ final class AutomaticApplicationUpdateTest extends TestCase
         $this->assertStringContainsString('status = "installed", from = previousVersion, to = installedVersion', $source);
         $this->assertStringContainsString('FileVersionInfo.GetVersionInfo(previousExecutable)', $source);
     }
+
+    private function fakeReleaseWithDownload(callable $download): void
+    {
+        $release = Http::response(['tag_name' => 'v1.1.98', 'assets' => [[
+            'name' => 'SoundMatic-Setup-v1.1.98.exe',
+            'browser_download_url' => 'https://github.com/fachry2204/soundonmatic/releases/download/v1.1.98/SoundMatic-Setup-v1.1.98.exe',
+            'digest' => 'sha256:'.hash('sha256', 'installer-binary'),
+        ]]]);
+        // Only the installer download is recorded; the metadata request is not part of the resume contract.
+        Http::fake(function ($request) use ($release, $download) {
+            return str_contains($request->url(), 'api.github.com') ? $release : $download($request);
+        });
+    }
+
+    public function test_interrupted_download_resumes_from_the_partial_file(): void
+    {
+        $partial = storage_path('app/updates/SoundMatic-Setup-v1.1.98.exe.part');
+        $path = storage_path('app/updates/SoundMatic-Setup-v1.1.98.exe');
+        $originalInstaller = is_file($path) ? file_get_contents($path) : null;
+        if (! is_dir(dirname($partial))) {
+            mkdir(dirname($partial), 0755, true);
+        }
+        file_put_contents($partial, 'installer');
+        $ranges = [];
+        try {
+            $this->fakeReleaseWithDownload(function ($request) use (&$ranges) {
+                $range = $request->header('Range')[0] ?? null;
+                $ranges[] = $range;
+
+                return $range === 'bytes=9-'
+                    ? Http::response('-binary', 206)
+                    : Http::response('installer-binary', 200);
+            });
+
+            Livewire::test(ApplicationUpdate::class)->call('downloadAndInstall')
+                ->assertSee('berhasil didownload');
+
+            $this->assertSame(['bytes=9-'], $ranges, 'Only the missing bytes should be requested.');
+            $this->assertSame('installer-binary', file_get_contents($path));
+            $this->assertFileDoesNotExist($partial);
+        } finally {
+            if ($originalInstaller !== null) {
+                file_put_contents($path, $originalInstaller);
+            } elseif (is_file($path)) {
+                unlink($path);
+            }
+            if (is_file($partial)) {
+                unlink($partial);
+            }
+        }
+    }
+
+    public function test_dropped_connection_keeps_partial_file_and_reports_the_reason(): void
+    {
+        $partial = storage_path('app/updates/SoundMatic-Setup-v1.1.98.exe.part');
+        if (! is_dir(dirname($partial))) {
+            mkdir(dirname($partial), 0755, true);
+        }
+        file_put_contents($partial, 'installer');
+        try {
+            $this->fakeReleaseWithDownload(fn () => Http::failedConnection('connection reset'));
+
+            Livewire::test(ApplicationUpdate::class)->call('downloadAndInstall')
+                ->assertSet('installStarted', false)
+                ->assertNotDispatched('soundmatic-update-ready')
+                ->assertSee('Koneksi ke GitHub terputus');
+
+            $this->assertFileExists($partial);
+            $this->assertSame('installer', file_get_contents($partial));
+        } finally {
+            if (is_file($partial)) {
+                unlink($partial);
+            }
+        }
+    }
 }

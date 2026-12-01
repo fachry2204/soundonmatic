@@ -6,11 +6,14 @@ namespace App\Livewire\Automation;
 
 use App\Actions\Automation\StopAutomationForUpdate;
 use App\Services\Automation\LocalSystemManager;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
 final class ApplicationUpdate extends Component
@@ -162,7 +165,7 @@ final class ApplicationUpdate extends Component
         }
 
         $lock = null;
-        $temporaryPath = null;
+        $restartWorkers = false;
         try {
             if (! app()->runningUnitTests()) {
                 set_time_limit(1900);
@@ -179,12 +182,9 @@ final class ApplicationUpdate extends Component
                 return;
             }
             $path = $directory.DIRECTORY_SEPARATOR.basename($this->installerName);
+            // The partial file is kept across failures so the next attempt resumes it.
             $temporaryPath = $path.'.part';
-            Http::withHeaders(['User-Agent' => 'SoundMatic-Updater'])
-                ->withOptions(['sink' => $temporaryPath])
-                ->timeout(1800)
-                ->get($this->installerUrl)
-                ->throw();
+            $this->downloadInstaller((string) $this->installerUrl, $temporaryPath);
             if (! is_file($temporaryPath) || (! app()->runningUnitTests() && filesize($temporaryPath) < 10_000_000)) {
                 throw new \RuntimeException('Installer update tidak lengkap.');
             }
@@ -192,6 +192,8 @@ final class ApplicationUpdate extends Component
             // Use the digest from fresh metadata, not an older startup cache.
             $digest = $this->assetDigest;
             if ($digest && ! hash_equals(substr($digest, 7), hash_file('sha256', $temporaryPath))) {
+                // A checksum mismatch means the partial file is unusable; start over next time.
+                @unlink($temporaryPath);
                 throw new \RuntimeException('Checksum pembaruan tidak cocok.');
             }
             if (! rename($temporaryPath, $path)) {
@@ -201,17 +203,23 @@ final class ApplicationUpdate extends Component
             // dashboard or automatic launcher can restart a worker here.
             if (! $this->stopWorkersForUpdate()) return;
         } catch (Throwable $error) {
-            if ($temporaryPath && is_file($temporaryPath)) {
-                @unlink($temporaryPath);
-            }
-            $this->message = 'Gagal download installer update. Periksa koneksi internet lalu coba lagi.';
-
-            return;
+            report($error);
+            $this->message = 'Gagal download installer update: '.$this->downloadFailureReason($error)
+                .' Tekan Update Sistem lagi; unduhan yang sudah masuk akan dilanjutkan.';
+            $restartWorkers = true;
         } finally {
             if (is_resource($lock)) {
                 flock($lock, LOCK_UN);
                 fclose($lock);
             }
+        }
+
+        if ($restartWorkers) {
+            // Workers were stopped before the download. Bring them back now that the
+            // update lock is released, so a failed update does not leave SoundMatic idle.
+            $this->restartWorkersAfterFailedUpdate();
+
+            return;
         }
 
         if (PHP_OS_FAMILY === 'Windows' && ! app()->runningUnitTests()) {
@@ -232,6 +240,127 @@ final class ApplicationUpdate extends Component
     public function render()
     {
         return view('livewire.automation.application-update');
+    }
+
+    /**
+     * Download the installer in resumable attempts. A dropped connection keeps the
+     * bytes already received, and the next attempt asks GitHub only for the rest.
+     */
+    private function downloadInstaller(string $url, string $temporaryPath): void
+    {
+        $maxAttempts = 3;
+        for ($attempt = 1; ; $attempt++) {
+            if (! app()->runningUnitTests()) {
+                set_time_limit(1900);
+            }
+            $offset = is_file($temporaryPath) ? (int) filesize($temporaryPath) : 0;
+            $segment = $temporaryPath.'.segment';
+            @unlink($segment);
+            $headers = ['User-Agent' => 'SoundMatic-Updater'];
+            if ($offset > 0) {
+                $headers['Range'] = 'bytes='.$offset.'-';
+            }
+            // Guzzle reports the status before the body is written, so a dropped
+            // connection can still tell whether the partial bytes are usable.
+            $status = null;
+            try {
+                $response = Http::withHeaders($headers)
+                    ->withOptions([
+                        'sink' => $segment,
+                        'on_headers' => function (ResponseInterface $headers) use (&$status): void {
+                            $status = $headers->getStatusCode();
+                        },
+                    ])
+                    ->timeout(1800)
+                    ->get($url);
+                $status = $response->status();
+                $response->throw();
+                $this->completeSegment($segment, $temporaryPath, $status, $offset);
+
+                return;
+            } catch (Throwable $error) {
+                if ($status === 416) {
+                    // The partial file no longer matches GitHub's copy; restart it.
+                    @unlink($temporaryPath);
+                }
+                $this->keepSegment($segment, $temporaryPath, $status, $offset);
+                $retryable = $error instanceof ConnectionException
+                    || $status === 416
+                    || ($error instanceof RequestException && $error->response->serverError());
+                if (! $retryable || $attempt >= $maxAttempts) {
+                    throw $error;
+                }
+                if (! app()->runningUnitTests()) {
+                    sleep(min(15, 5 * $attempt));
+                }
+            }
+        }
+    }
+
+    private function completeSegment(string $segment, string $temporaryPath, ?int $status, int $offset): void
+    {
+        if ($offset > 0 && $status === 206) {
+            $this->appendSegment($segment, $temporaryPath);
+
+            return;
+        }
+        // Full response (or GitHub ignored Range): the segment is the whole file.
+        @unlink($temporaryPath);
+        if (! is_file($segment) || ! rename($segment, $temporaryPath)) {
+            throw new \RuntimeException('File update tidak dapat disiapkan.');
+        }
+    }
+
+    /** Keep whatever a failed attempt received, but only when it can be continued safely. */
+    private function keepSegment(string $segment, string $temporaryPath, ?int $status, int $offset): void
+    {
+        if (! is_file($segment)) {
+            return;
+        }
+        if ($status === 206 && $offset > 0) {
+            $this->appendSegment($segment, $temporaryPath);
+        } elseif ($status === 200) {
+            @unlink($temporaryPath);
+            @rename($segment, $temporaryPath);
+        }
+        @unlink($segment);
+    }
+
+    private function appendSegment(string $segment, string $temporaryPath): void
+    {
+        $in = fopen($segment, 'rb');
+        $out = fopen($temporaryPath, 'ab');
+        if ($in === false || $out === false) {
+            throw new \RuntimeException('File update tidak dapat disiapkan.');
+        }
+        stream_copy_to_stream($in, $out);
+        fclose($in);
+        fclose($out);
+        @unlink($segment);
+    }
+
+    private function downloadFailureReason(Throwable $error): string
+    {
+        if ($error instanceof ConnectionException) {
+            return 'Koneksi ke GitHub terputus atau melewati batas waktu.';
+        }
+        if ($error instanceof RequestException) {
+            return 'GitHub menolak unduhan (HTTP '.$error->response->status().').';
+        }
+        if ($error instanceof \RuntimeException) {
+            return $error->getMessage();
+        }
+
+        return 'Kesalahan tak terduga di server; detail ada di log aplikasi.';
+    }
+
+    private function restartWorkersAfterFailedUpdate(): void
+    {
+        try {
+            app(LocalSystemManager::class)->start();
+        } catch (Throwable $error) {
+            report($error);
+        }
     }
 
     private function extractVersion(?string $value): ?string
