@@ -219,6 +219,7 @@ final class LocalSystemManager
     /** Stop the scheduler, browser, and all queue workers, preserving the web server. */
     public function stopAllWorkers(): array
     {
+        $this->killFailures = [];
         $this->stopScheduler();
         $this->stopQueueWorkers();
         $browser = $this->stop();
@@ -229,7 +230,7 @@ final class LocalSystemManager
             usleep(200_000);
         } while (microtime(true) < $deadline);
 
-        return [...$status, 'message' => self::workersStopped($status)
+        return [...$status, 'kill_failures' => $this->killFailures, 'message' => self::workersStopped($status)
             ? 'Browser worker dan seluruh queue worker berhasil dihentikan.'
             : 'Sebagian worker masih berhenti. '.$browser['message']];
     }
@@ -245,13 +246,25 @@ final class LocalSystemManager
     private function terminateWorkerProcess(int $pid): void
     {
         try {
-            (new Process(['taskkill.exe', '/PID', (string) $pid, '/T', '/F']))->setTimeout(10)->run();
+            $process = new Process(['taskkill.exe', '/PID', (string) $pid, '/T', '/F']);
+            $process->setTimeout(10)->run();
+            // A process that already exited is not a failure; anything else is kept for the update message.
+            if (! $process->isSuccessful()) {
+                $reason = trim($process->getErrorOutput() ?: $process->getOutput());
+                if (! str_contains(strtolower($reason), 'not found') && ! str_contains(strtolower($reason), 'tidak ditemukan')) {
+                    $this->killFailures[] = 'PID '.$pid.': '.$reason;
+                }
+            }
         } catch (\Throwable $error) {
             // Continue stopping the other owned workers. Final live checks,
             // not a failed/timed-out helper, decide whether updating is safe.
             report($error);
+            $this->killFailures[] = 'PID '.$pid.': '.$error->getMessage();
         }
     }
+
+    /** @var list<string> Termination failures from the current stop, shown when an update is blocked. */
+    private array $killFailures = [];
 
     private function workerIsOnline(): bool
     {

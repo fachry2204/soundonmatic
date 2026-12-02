@@ -26,7 +26,12 @@ class StopAutomationForUpdate
             foreach (['release_workers' => 'upload', 'status_workers' => 'cek status', 'reject_workers' => 'Reject', 'scheduler_workers' => 'penjadwal otomatis'] as $key => $label) {
                 if (($status[$key] ?? 0) > 0) $active[] = $label.' ('.$status[$key].')';
             }
-            throw new RuntimeException('Worker masih aktif: '.implode(', ', $active).'.');
+            $message = 'Worker masih aktif: '.implode(', ', $active).'.';
+            $failures = array_values(array_filter((array) ($status['kill_failures'] ?? [])));
+            if ($failures !== []) {
+                $message .= ' Gagal menghentikan: '.implode(' | ', array_slice($failures, 0, 3)).'.';
+            }
+            throw new RuntimeException($message);
         }
 
         DB::transaction(function (): void {
