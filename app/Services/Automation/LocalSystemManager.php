@@ -246,14 +246,24 @@ final class LocalSystemManager
     private function terminateWorkerProcess(int $pid): void
     {
         try {
-            $process = new Process(['taskkill.exe', '/PID', (string) $pid, '/T', '/F']);
-            $process->setTimeout(10)->run();
-            // A process that already exited is not a failure; anything else is kept for the update message.
-            if (! $process->isSuccessful()) {
-                $reason = trim($process->getErrorOutput() ?: $process->getOutput());
-                if (! str_contains(strtolower($reason), 'not found') && ! str_contains(strtolower($reason), 'tidak ditemukan')) {
-                    $this->killFailures[] = 'PID '.$pid.': '.$reason;
-                }
+            // Use the absolute System32 path: a bare name depends on PATH, which is not
+            // always complete for processes started by the desktop launcher.
+            $systemRoot = (string) (getenv('SystemRoot') ?: 'C:\\Windows');
+            $taskkill = new Process([$systemRoot.'\\System32\\taskkill.exe', '/PID', (string) $pid, '/T', '/F']);
+            $taskkill->setTimeout(10)->run();
+            if ($taskkill->isSuccessful()) {
+                return;
+            }
+            $reason = trim($taskkill->getErrorOutput() ?: $taskkill->getOutput());
+            if (str_contains(strtolower($reason), 'not found') || str_contains(strtolower($reason), 'tidak ditemukan')) {
+                return; // Already exited.
+            }
+            // Fall back to PowerShell when taskkill itself cannot run.
+            $stop = new Process([$systemRoot.'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoProfile', '-Command',
+                'Stop-Process -Id '.(int) $pid.' -Force -ErrorAction SilentlyContinue']);
+            $stop->setTimeout(10)->run();
+            if (! $stop->isSuccessful() && $this->windowsProcessExists($pid)) {
+                $this->killFailures[] = 'PID '.$pid.': '.$reason;
             }
         } catch (\Throwable $error) {
             // Continue stopping the other owned workers. Final live checks,
@@ -265,6 +275,11 @@ final class LocalSystemManager
 
     /** @var list<string> Termination failures from the current stop, shown when an update is blocked. */
     private array $killFailures = [];
+
+    private function windowsProcessExists(int $processId): bool
+    {
+        return trim($this->windowsProcessCommandLine($processId)) !== '';
+    }
 
     private function workerIsOnline(): bool
     {
