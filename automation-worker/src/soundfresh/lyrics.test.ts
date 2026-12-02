@@ -14,6 +14,16 @@ describe('lyrics transfer', () => {
         } finally { await browser.close(); }
     }, 15000);
 
+    it.each(['Show/Hide Lyrics', 'Tampilkan/Sembunyikan Lirik'])('reads lyrics behind the "%s" toggle in either UI language', async label => {
+        const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(`<div class="accordion-item"><button onclick="document.querySelector('#lyrics').hidden=false;setTimeout(()=>document.querySelector('pre').textContent='Tikus tikus tikus berdasi',300)">${label}</button>
+                <div id="lyrics" hidden><pre></pre></div></div>`);
+            expect(await extractTrackLyrics(page.locator('.accordion-item'))).toBe('Tikus tikus tikus berdasi');
+        } finally { await browser.close(); }
+    }, 15000);
+
     it.each(['Lyrics (Optional)', 'Lirik (Opsional)'])('fills and commits the complete %s field without touching another track', async label => {
         const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
         try {

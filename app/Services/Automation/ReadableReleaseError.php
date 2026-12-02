@@ -19,6 +19,26 @@ final class ReadableReleaseError
         return self::displayText($message);
     }
 
+    /** The SoundOn step that was active when the worker stopped, or null when not recorded. */
+    public static function failedStep(?string $message): ?string
+    {
+        if (preg_match('/Langkah terakhir di [^:]*:\s*(.+?)\.(?=\s+Screenshot worker:|\s*$)/u', (string) $message, $matches) !== 1) {
+            return null;
+        }
+
+        return trim($matches[1]) !== '' ? self::displayText(trim($matches[1])) : null;
+    }
+
+    /** Screenshot file name written by the worker (basename only), or null. */
+    public static function screenshotFile(?string $message): ?string
+    {
+        if (preg_match('/Screenshot worker:\s*([A-Za-z0-9._-]+\.png)/', (string) $message, $matches) !== 1) {
+            return null;
+        }
+
+        return $matches[1];
+    }
+
     public static function explain(?string $code, ?string $message): array
     {
         return array_map(self::displayText(...), self::explainOriginal($code, $message));

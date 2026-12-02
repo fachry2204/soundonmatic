@@ -132,6 +132,17 @@ final class ApplicationUpdate extends Component
             || basename((string) parse_url((string) $this->installerUrl, PHP_URL_PATH)) !== $expectedName) {
             $this->installerUrl = null;
         }
+        // A code-only package (SoundMatic-App-vX.Y.Z.zip) avoids the full installer when the release has one.
+        $payloadName = 'SoundMatic-App-v'.$this->latestVersion.'.zip';
+        $payload = collect($release['assets'] ?? [])->first(fn (array $asset): bool => ($asset['name'] ?? null) === $payloadName);
+        $payloadUrl = (string) ($payload['browser_download_url'] ?? '');
+        $payloadDigest = $payload['digest'] ?? null;
+        $validPayload = $payload !== null && str_starts_with($payloadUrl, $prefix)
+            && basename((string) parse_url($payloadUrl, PHP_URL_PATH)) === $payloadName;
+        $this->payloadName = $validPayload ? $payloadName : null;
+        $this->payloadUrl = $validPayload ? $payloadUrl : null;
+        $this->payloadDigest = $validPayload && is_string($payloadDigest) && preg_match('/^sha256:[a-f0-9]{64}$/', $payloadDigest)
+            ? $payloadDigest : null;
         $this->updateAvailable = version_compare($this->latestVersion, $this->currentVersion, '>');
         if (! $this->updateAvailable && $this->popup) {
             $this->showPopup = false;
@@ -147,9 +158,9 @@ final class ApplicationUpdate extends Component
 
             return;
         }
-        $this->message = $this->installerUrl
+        $this->message = $this->installerUrl || $this->payloadUrl
             ? 'Update tersedia: '.$this->latestTag
-            : 'Update tersedia: '.$this->latestTag.', tetapi file installer tidak ditemukan di GitHub Release.';
+            : 'Update tersedia: '.$this->latestTag.', tetapi file update tidak ditemukan di GitHub Release.';
     }
 
     public function downloadAndInstall(): void
@@ -158,11 +169,15 @@ final class ApplicationUpdate extends Component
         // Never trust a URL or version hydrated from the browser.
         $this->mount($this->popup);
         $this->checkForUpdate();
-        if (! $this->updateAvailable || blank($this->installerUrl) || blank($this->installerName)) {
-            $this->message = 'Cek update terlebih dahulu. Installer GitHub Release belum tersedia.';
+        $usePayload = filled($this->payloadUrl) && filled($this->payloadName);
+        if (! $this->updateAvailable || (! $usePayload && (blank($this->installerUrl) || blank($this->installerName)))) {
+            $this->message = 'Cek update terlebih dahulu. File update GitHub Release belum tersedia.';
 
             return;
         }
+        $downloadUrl = $usePayload ? (string) $this->payloadUrl : (string) $this->installerUrl;
+        $downloadName = $usePayload ? (string) $this->payloadName : (string) $this->installerName;
+        $expectedDigest = $usePayload ? $this->payloadDigest : $this->assetDigest;
 
         $lock = null;
         $restartWorkers = false;
@@ -181,16 +196,16 @@ final class ApplicationUpdate extends Component
             if (! $this->stopWorkersForUpdate()) {
                 return;
             }
-            $path = $directory.DIRECTORY_SEPARATOR.basename($this->installerName);
+            $path = $directory.DIRECTORY_SEPARATOR.basename($downloadName);
             // The partial file is kept across failures so the next attempt resumes it.
             $temporaryPath = $path.'.part';
-            $this->downloadInstaller((string) $this->installerUrl, $temporaryPath);
+            $this->downloadInstaller($downloadUrl, $temporaryPath);
             if (! is_file($temporaryPath) || (! app()->runningUnitTests() && filesize($temporaryPath) < 10_000_000)) {
-                throw new \RuntimeException('Installer update tidak lengkap.');
+                throw new \RuntimeException('File update tidak lengkap.');
             }
             // GitHub's asset digest protects against an incomplete/corrupt download.
             // Use the digest from fresh metadata, not an older startup cache.
-            $digest = $this->assetDigest;
+            $digest = $expectedDigest;
             if ($digest && ! hash_equals(substr($digest, 7), hash_file('sha256', $temporaryPath))) {
                 // A checksum mismatch means the partial file is unusable; start over next time.
                 @unlink($temporaryPath);
@@ -378,6 +393,11 @@ final class ApplicationUpdate extends Component
     }
 
     private ?string $assetDigest = null;
+
+    /** Code-only package for the latest release, when it is present and valid. */
+    private ?string $payloadName = null;
+    private ?string $payloadUrl = null;
+    private ?string $payloadDigest = null;
 
     /**
      * The installer was downloaded, but the browser page has no desktop bridge to

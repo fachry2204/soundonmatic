@@ -198,11 +198,20 @@ internal static class Program
             if (string.IsNullOrWhiteSpace(installerPath)) throw new InvalidOperationException("Path installer update kosong.");
             var fullPath = Path.GetFullPath(installerPath);
             var updatesDirectory = Path.GetFullPath(Path.Combine(root, "storage", "app", "updates")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var fileName = Path.GetFileName(fullPath);
+            var isCodePackage = fileName.StartsWith("SoundMatic-App-v", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetExtension(fullPath), ".zip", StringComparison.OrdinalIgnoreCase);
+            var isInstaller = fileName.StartsWith("SoundMatic-Setup-v", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetExtension(fullPath), ".exe", StringComparison.OrdinalIgnoreCase);
             if (!fullPath.StartsWith(updatesDirectory, StringComparison.OrdinalIgnoreCase)
-                || !Path.GetFileName(fullPath).StartsWith("SoundMatic-Setup-v", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(Path.GetExtension(fullPath), ".exe", StringComparison.OrdinalIgnoreCase)
+                || (!isCodePackage && !isInstaller)
                 || !File.Exists(fullPath))
                 throw new InvalidOperationException("Installer update tidak valid atau tidak ditemukan.");
+            if (isCodePackage)
+            {
+                ApplyCodePackage(fullPath);
+                return;
+            }
 
             var installerVersion = FileVersionInfo.GetVersionInfo(fullPath).FileVersion;
             var nameVersion = Path.GetFileNameWithoutExtension(fullPath)["SoundMatic-Setup-v".Length..];
@@ -223,6 +232,53 @@ internal static class Program
                 throw new InvalidOperationException("Windows gagal memulai installer update.");
             // An in-app update already represents explicit approval to close;
             // do not interrupt the update flow with the normal close prompt.
+            closeApproved = true;
+            BeginInvoke(Close);
+        }
+
+        /// <summary>
+        /// Applies a code-only update package in place: stop owned services, run the
+        /// PHP updater, then start SoundMatic again. No installer window is shown.
+        /// </summary>
+        private void ApplyCodePackage(string packagePath)
+        {
+            // Owned PHP and Node processes must stop before any application file is replaced.
+            ShutdownServices();
+
+            var apply = new ProcessStartInfo(Path.Combine(root, "runtime", "php", "php.exe"))
+            {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            apply.ArgumentList.Add(Path.Combine(root, "artisan"));
+            apply.ArgumentList.Add("soundmatic:apply-app-update");
+            apply.ArgumentList.Add(packagePath);
+
+            using var process = Process.Start(apply)
+                ?? throw new InvalidOperationException("PHP gagal dijalankan untuk memasang update.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(20 * 60 * 1000))
+            {
+                try { process.Kill(true); } catch (InvalidOperationException) { }
+                throw new InvalidOperationException("Pemasangan update melewati batas waktu. Tutup Soundfresh lalu buka kembali.");
+            }
+            if (process.ExitCode != 0)
+            {
+                var detail = errors.Result.Trim();
+                if (detail.Length == 0) detail = output.Result.Trim();
+                throw new InvalidOperationException("Pemasangan update gagal, versi sebelumnya dikembalikan. Tutup Soundfresh lalu buka kembali. " + detail);
+            }
+
+            // Start the new version once this window has closed.
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 3 /nobreak >nul & start \"\" \"{Application.ExecutablePath}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            });
             closeApproved = true;
             BeginInvoke(Close);
         }

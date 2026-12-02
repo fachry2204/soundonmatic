@@ -14,14 +14,16 @@ export type ReleaseStatusMatch = {
 };
 export type ReleaseStatusResult = ReleaseStatusMatch | { found: false; error: string; status?: never; release_url?: never };
 
+// SoundOn shows its status in the operator's UI language: "Not Approved" in
+// English and "Tidak Disetujui" / "Sedang Ditinjau" / "Terkirim" in Indonesian.
 const statuses: Array<{ value: SoundOnReleaseStatus; label: RegExp }> = [
     // Check the negative form before Approved so "Not Approved" is never
     // misclassified by the shorter positive expression.
-    { value: "not_approved", label: /not\s*approved|rejected/i },
-    { value: "under_review", label: /(?:under|in)\s*review|reviewing/i },
-    { value: "delivery", label: /delivery|delivered/i },
+    { value: "not_approved", label: /not\s*approved|rejected|tidak\s*disetujui|ditolak/i },
+    { value: "under_review", label: /(?:under|in)\s*review|reviewing|sedang\s*ditinjau|ditinjau/i },
+    { value: "delivery", label: /delivery|delivered|terkirim/i },
     // Accept the misspelling defensively; the value stored by this app is canonical.
-    { value: "approved", label: /approved|aproved/i },
+    { value: "approved", label: /approved|aproved|disetujui/i },
     { value: "live", label: /\blive\b/i },
 ];
 
@@ -391,7 +393,7 @@ export async function findReleaseStatuses(page: Page, lookups: ReleaseStatusLook
         if (!normalize(lookup.title)) continue;
         try {
             if (statusFiltered) {
-                if (!await selectStatus(page, /^all\s*(?:releases|status)$/i)) {
+                if (!await selectStatus(page, /^(?:all\s*(?:releases|status)|semua\s*(?:rilisan|status))$/i)) {
                     throw new Error('SOUNDON_SEARCH_UNCONFIRMED:Filter status SoundOn belum dapat dikembalikan ke All Releases.');
                 }
                 statusFiltered = false;

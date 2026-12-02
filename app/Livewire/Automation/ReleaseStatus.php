@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Livewire\Automation;
 
+use App\Services\Automation\ErrorScreenshotStore;
 use App\Enums\AutomationRunStatus;
 
 use App\Enums\Platform;
@@ -179,6 +180,7 @@ final class ReleaseStatus extends Component
 
         // A new run is the visible snapshot immediately, even before collection
         // starts. Historical records remain stored outside this snapshot.
+        ErrorScreenshotStore::clear();
         $run = AutomationRun::query()->create([
             'triggered_by' => auth()->id(),
             'status' => 'queued',

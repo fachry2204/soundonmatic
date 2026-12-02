@@ -1,0 +1,120 @@
+name: Build app update package
+
+# Builds the code-only update package for a published release and attaches it
+# to that release. The in-app updater downloads this package instead of the full
+# installer whenever it is present.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to package, for example v1.1.115'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-update-package-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Read the version from the tag
+        shell: pwsh
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Tag '$env:TAG' is not a version tag like v1.2.3." }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer:v2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build the frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install PHP dependencies
+        # Development packages stay in the package, matching the installer.
+        run: composer install --optimize-autoloader --no-interaction --prefer-dist
+
+      - name: Build the automation worker
+        working-directory: automation-worker
+        run: |
+          npm ci
+          npm run build
+
+      - name: Assemble the package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'app-package'
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          $items = @(
+            'app', 'bootstrap', 'config', 'resources', 'routes', 'vendor', 'artisan',
+            'composer.json', 'composer.lock',
+            'database/migrations', 'database/seeders', 'database/factories',
+            'public/build',
+            'automation-worker/dist', 'automation-worker/node_modules',
+            'automation-worker/config', 'automation-worker/package.json'
+          )
+          foreach ($item in $items) {
+            $source = Join-Path $PWD $item
+            if (-not (Test-Path $source)) { throw "Missing package item: $item" }
+            $destination = Join-Path $stage $item
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+            Copy-Item $source $destination -Recurse -Force
+          }
+
+          # Compiled Laravel config belongs to one installation; the updater clears it.
+          Get-ChildItem (Join-Path $stage 'bootstrap/cache') -Filter '*.php' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+          New-Item -ItemType Directory -Path (Join-Path $stage 'bootstrap/cache') -Force | Out-Null
+          Set-Content -Path (Join-Path $stage 'bootstrap/cache/.gitignore') -Value "*`n!.gitignore" -Encoding ascii
+
+          $manifest = [ordered]@{
+            version = $env:VERSION
+            commit = $env:GITHUB_SHA
+            built_at = (Get-Date).ToUniversalTime().ToString('o')
+          }
+          $manifest | ConvertTo-Json | Set-Content -Path (Join-Path $stage 'manifest.json') -Encoding utf8
+
+          $zip = Join-Path $PWD "SoundMatic-App-v$env:VERSION.zip"
+          Push-Location $stage
+          try {
+            & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip -mx=5 $zip * | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '7-Zip failed to create the package.' }
+          } finally { Pop-Location }
+
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Path "$zip.sha256" -Encoding ascii
+          Get-Item $zip, "$zip.sha256" | Format-Table Name, Length
+
+      - name: Attach the package to the release
+        shell: pwsh
+        run: |
+          $zip = "SoundMatic-App-v$env:VERSION.zip"
+          gh release upload $env:TAG $zip "$zip.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'Upload to the release failed.' }

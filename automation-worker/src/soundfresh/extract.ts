@@ -7,6 +7,9 @@ import { locate, readField } from "../selectors/registry.js";
 
 type FieldMap = Record<string, string>;
 
+/** Soundfresh shows its lyrics button in the UI language: "Show/Hide Lyrics" or "Tampilkan/Sembunyikan Lirik". */
+export const LYRICS_TOGGLE_NAME = /(?:show|tampilkan)\s*\/\s*(?:hide|sembunyikan)\s+(?:lyrics|lirik)/i;
+
 export const cleanArtist = (value: string | undefined): string =>
     String(value ?? "")
         .replace(/\blanguage\b/gi, "")
@@ -60,11 +63,11 @@ export async function extractTrackLyrics(track: Locator): Promise<string | null>
     if (await header.count() && await header.getAttribute('aria-expanded') !== 'true') {
         await header.click({ timeout: 8_000 });
     }
-    const toggle = track.getByRole('button', { name: /show\s*\/\s*hide\s+lyrics/i })
-        .or(track.getByRole('link', { name: /show\s*\/\s*hide\s+lyrics/i })).first();
+    const toggle = track.getByRole('button', { name: LYRICS_TOGGLE_NAME })
+        .or(track.getByRole('link', { name: LYRICS_TOGGLE_NAME })).first();
     // Wait for the track's collapse animation before deciding it has no lyrics.
-    const existingToggle = track.getByRole('button', { name: /show\s*\/\s*hide\s+lyrics/i, includeHidden: true })
-        .or(track.getByRole('link', { name: /show\s*\/\s*hide\s+lyrics/i, includeHidden: true })).first();
+    const existingToggle = track.getByRole('button', { name: LYRICS_TOGGLE_NAME, includeHidden: true })
+        .or(track.getByRole('link', { name: LYRICS_TOGGLE_NAME, includeHidden: true })).first();
     if (await existingToggle.count()) {
         try { await existingToggle.waitFor({ state: 'visible', timeout: 8_000 }); }
         catch { throw new Error('SOUNDFRESH_UI_CHANGED:lyrics_toggle_not_visible'); }

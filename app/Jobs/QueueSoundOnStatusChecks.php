@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Services\Automation\ErrorScreenshotStore;
 use App\Enums\AutomationRunStatus;
 use App\Enums\Platform;
 use App\Enums\ReleaseCheckpoint;
@@ -44,6 +45,7 @@ final class QueueSoundOnStatusChecks implements ShouldQueue
                 'summary_json' => ['purpose' => 'soundon_status_check', 'soundfresh_source' => 'uploading'],
             ]);
         } else {
+            ErrorScreenshotStore::clear();
             $run = AutomationRun::query()->create([
                 'triggered_by' => $this->userId,
                 'status' => AutomationRunStatus::Running,

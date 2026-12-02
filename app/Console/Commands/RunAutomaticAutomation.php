@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Services\Automation\ErrorScreenshotStore;
 use App\Enums\AutomationRunStatus;
 use App\Jobs\CollectPendingSoundfreshReleases;
 use App\Jobs\QueueSoundOnStatusChecks;
@@ -53,6 +54,7 @@ final class RunAutomaticAutomation extends Command
             return self::SUCCESS;
         }
 
+        ErrorScreenshotStore::clear();
         $run = AutomationRun::query()->create([
             'triggered_by' => null,
             'status' => AutomationRunStatus::Queued,

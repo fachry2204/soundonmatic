@@ -264,6 +264,29 @@
                                         @if($readableError['action'])
                                             <p class="mt-2"><strong>Yang perlu dilakukan:</strong> {{ $readableError['action'] }}</p>
                                         @endif
+                                        @php
+                                            $failedStep = \App\Services\Automation\ReadableReleaseError::failedStep($job->error_message);
+                                            $errorScreenshot = \App\Services\Automation\ReadableReleaseError::screenshotFile($job->error_message);
+                                        @endphp
+                                        @if($failedStep)
+                                            <p class="mt-2"><strong>Gagal di langkah:</strong> <code class="break-all">{{ $failedStep }}</code></p>
+                                        @endif
+                                        @if($errorScreenshot)
+                                            <div x-data="{ open: false }" class="mt-2">
+                                                <button type="button" class="block w-full max-w-[240px] overflow-hidden rounded border border-red-200 bg-white" x-on:click="open = true" aria-label="Lihat screenshot saat error">
+                                                    <img src="{{ route('automation.screenshots.show', $errorScreenshot) }}" alt="Screenshot saat error" loading="lazy" class="w-full">
+                                                </button>
+                                                <p class="mt-1 text-[11px] text-slate-500">Klik gambar untuk memperbesar.</p>
+                                                <template x-teleport="body">
+                                                    <div x-show="open" x-on:keydown.escape.window="open = false" x-on:click.self="open = false" class="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-900/80 p-4" role="dialog" aria-modal="true" aria-label="Screenshot saat error">
+                                                        <div class="relative max-h-full max-w-6xl overflow-auto rounded-lg bg-white p-2">
+                                                            <button type="button" class="sticky top-0 float-right rounded bg-white px-3 py-1 text-sm shadow" x-on:click="open = false">Tutup</button>
+                                                            <img src="{{ route('automation.screenshots.show', $errorScreenshot) }}" alt="Screenshot saat error" class="max-w-full">
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        @endif
                                         <details wire:key="release-error-details-{{ $job->id }}" wire:ignore.self class="mt-2"><summary class="cursor-pointer">Log asli untuk bantuan teknis</summary><p class="mt-1 break-words">{{ $job->error_code }} — {{ \App\Services\Automation\ReadableReleaseError::displayText($job->error_message) }}</p></details>
                                     </details>
                                 @endif

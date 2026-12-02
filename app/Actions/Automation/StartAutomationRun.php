@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Automation;
 
+use App\Services\Automation\ErrorScreenshotStore;
 use App\Enums\AutomationRunStatus;
 use App\Enums\Platform;
 use App\Enums\ReleaseCheckpoint;
@@ -26,6 +27,8 @@ final class StartAutomationRun
 
     public function handle(?int $userId = null, ?int $limit = null): AutomationRun
     {
+        // A new release fetch starts a clean slate; old error screenshots are removed.
+        ErrorScreenshotStore::clear();
         $run = AutomationRun::create([
             'triggered_by' => $userId,
             'status' => AutomationRunStatus::Queued,
