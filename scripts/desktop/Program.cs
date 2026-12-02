@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -42,10 +43,33 @@ internal static class Program
         File.Exists(Path.Combine(root, "automation-worker", ".env")) && File.Exists(Path.Combine(root, "automation-worker", "dist", "server.js")) &&
         File.Exists(Php(root)) && File.Exists(Node(root));
 
+    /// <summary>Title bar that lets Windows drag the window, so the caption can be drawn freely.</summary>
+    private sealed class TitleBar : Panel
+    {
+        private const int WM_NCHITTEST = 0x0084, HTCAPTION = 2;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCHITTEST) { m.Result = (IntPtr)HTCAPTION; return; }
+            base.WndProc(ref m);
+        }
+    }
+
     private sealed class MainWindow : Form
     {
+        // Soundfresh window: solid orange title bar, cream loading surface, soft rounded corners.
+        private static readonly Color Orange = Color.FromArgb(249, 115, 22);
+        private static readonly Color Cream = Color.FromArgb(255, 249, 244);
+        private static readonly Color Ink = Color.FromArgb(21, 21, 21);
+        private static readonly Color PeachSoft = Color.FromArgb(255, 241, 232);
+
         private readonly string root;
-        private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Menjalankan Soundfresh...", Font = new Font("Segoe UI", 12) };
+        private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Menjalankan Soundfresh...", BackColor = Cream, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 12) };
+        private readonly TitleBar titleBar = new() { Dock = DockStyle.Top, Height = 40, BackColor = Orange };
+        private readonly Label titleText = new() { Location = new Point(14, 0), Size = new Size(300, 40), TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold) };
+        private readonly Button minimizeButton = CaptionButton("—");
+        private readonly Button maximizeButton = CaptionButton("☐");
+        private readonly Button closeButton = CaptionButton("✕");
         private readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly System.Windows.Forms.Timer serviceMonitor = new() { Interval = 5000 };
         private readonly Dictionary<string, Process> ownedServices = new(StringComparer.OrdinalIgnoreCase);
@@ -59,9 +83,66 @@ internal static class Program
         public MainWindow(string root)
         {
             this.root = root; Text = $"Soundfresh v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown"}"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Width = 1440; Height = 900; MinimumSize = new Size(1000, 680); StartPosition = FormStartPosition.CenterScreen;
-            Controls.Add(view); Controls.Add(status); Shown += async (_, _) => await StartAsync();
+            FormBorderStyle = FormBorderStyle.None;
+            BackColor = Cream;
+            titleText.Text = Text;
+            titleBar.Controls.Add(titleText); titleBar.Controls.Add(minimizeButton); titleBar.Controls.Add(maximizeButton); titleBar.Controls.Add(closeButton);
+            // Keep the buttons at the right edge of the title bar as it resizes.
+            titleBar.SizeChanged += (_, _) =>
+            {
+                closeButton.Location = new Point(titleBar.Width - 44, 0);
+                maximizeButton.Location = new Point(titleBar.Width - 88, 0);
+                minimizeButton.Location = new Point(titleBar.Width - 132, 0);
+            };
+            minimizeButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
+            maximizeButton.Click += (_, _) => WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+            closeButton.Click += (_, _) => Close();
+            SizeChanged += (_, _) => ApplyShape();
+
+            // The title bar is added last so it docks at the top above the web view.
+            Controls.Add(view); Controls.Add(status); Controls.Add(titleBar);
+            Shown += async (_, _) => await StartAsync();
             serviceMonitor.Tick += async (_, _) => await RecoverServicesAsync();
             FormClosing += ConfirmCloseAndStopServices;
+        }
+
+        // Thick-frame style keeps edge resizing, taskbar presence and Aero snap without the system caption.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                const int WS_THICKFRAME = 0x00040000, WS_MINIMIZEBOX = 0x00020000, WS_MAXIMIZEBOX = 0x00010000;
+                var cp = base.CreateParams;
+                cp.Style |= WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+                return cp;
+            }
+        }
+
+        private void ApplyShape()
+        {
+            if (WindowState != FormWindowState.Normal) { Region = null; return; }
+            using var path = RoundRect(new Rectangle(0, 0, Width, Height), 14);
+            Region = new Region(path);
+        }
+
+        private static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            var path = new GraphicsPath();
+            var d = radius * 2;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static Button CaptionButton(string text)
+        {
+            var button = new Button { Size = new Size(44, 40), Text = text, FlatStyle = FlatStyle.Flat, ForeColor = Ink, BackColor = Orange, Cursor = Cursors.Default, TabStop = false };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = PeachSoft;
+            return button;
         }
 
         private async Task StartAsync()

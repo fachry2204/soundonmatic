@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -32,12 +33,91 @@ internal static class Program
         Application.Run(new InstallerWindow(silentUpdate));
     }
 
+    /// <summary>Rounded-corner helper shared by the installer's soft controls.</summary>
+    private static class Soft
+    {
+        public static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            var path = new GraphicsPath();
+            var d = radius * 2;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    /// <summary>Thin rounded progress bar with an orange-to-coral sweep, shown while installing.</summary>
+    private sealed class SoftProgress : Panel
+    {
+        private readonly System.Windows.Forms.Timer timer = new() { Interval = 30 };
+        private float offset;
+
+        public SoftProgress()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            BackColor = Color.FromArgb(255, 241, 232);
+            timer.Tick += (_, _) => { offset = (offset + 0.012f) % 1f; Invalidate(); };
+        }
+
+        // The bar animates only while it is visible, so the installer stays idle otherwise.
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            timer.Enabled = Visible;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var track = new Rectangle(0, 0, Width - 1, Height - 1);
+            using var trackPath = Soft.RoundRect(track, Height / 2);
+            using var trackBrush = new SolidBrush(BackColor);
+            e.Graphics.FillPath(trackBrush, trackPath);
+
+            var segment = Math.Max(60, Width / 3);
+            var x = (int)((Width + segment) * offset) - segment;
+            var sweep = new Rectangle(x, 0, segment, Height - 1);
+            e.Graphics.SetClip(trackPath);
+            using var sweepBrush = new LinearGradientBrush(sweep, Color.FromArgb(249, 115, 22), Color.FromArgb(251, 113, 133), LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(sweepBrush, sweep);
+            e.Graphics.ResetClip();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) timer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class InstallerWindow : Form
     {
-        private readonly Label status = new() { Dock = DockStyle.Top, Height = 70, TextAlign = ContentAlignment.MiddleCenter, Text = $"SoundMatic Setup v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown"}", Font = new Font("Segoe UI", 14, FontStyle.Bold) };
-        private readonly ProgressBar progress = new() { Dock = DockStyle.Top, Height = 24, Style = ProgressBarStyle.Marquee };
-        private readonly Button install = new() { Dock = DockStyle.Top, Height = 46, Text = "Install SoundMatic" };
-        private readonly Label note = new() { Dock = DockStyle.Fill, Padding = new Padding(18), TextAlign = ContentAlignment.TopLeft, Text = "Aplikasi akan dipasang untuk pengguna Windows saat ini.\n\nLokasi: %LOCALAPPDATA%\\Programs\\SoundMatic\n\nSetelah instalasi, login awal: admin / admin. Segera ganti password setelah masuk." };
+        // Soundfresh brand: warm off-white surfaces, peach borders, orange-to-coral header, orange primary action, black text.
+        private static readonly Color Cream = Color.FromArgb(255, 249, 244);
+        private static readonly Color Peach = Color.FromArgb(247, 211, 189);
+        private static readonly Color Ink = Color.FromArgb(21, 21, 21);
+        private static readonly Color Muted = Color.FromArgb(107, 91, 83);
+        private static readonly Color Orange = Color.FromArgb(249, 115, 22);
+        private static readonly Color Coral = Color.FromArgb(251, 113, 133);
+        private static readonly Color PeachSoft = Color.FromArgb(255, 241, 232);
+
+        private readonly Panel header = new() { Location = new Point(0, 0), Size = new Size(540, 104) };
+        private readonly PictureBox logo = new() { Location = new Point(24, 28), Size = new Size(48, 48), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+        private readonly Label tagline = new() { Location = new Point(88, 30), Size = new Size(420, 18), BackColor = Color.Transparent, Text = "PENGATURAN APLIKASI", ForeColor = Color.FromArgb(230, 21, 21, 21), Font = new Font("Segoe UI", 8.5f, FontStyle.Bold) };
+        private readonly Label brand = new() { Location = new Point(88, 48), Size = new Size(420, 34), BackColor = Color.Transparent, Text = "SoundMatic", ForeColor = Ink, Font = new Font("Segoe UI", 20, FontStyle.Bold) };
+        private readonly Label status = new() { Location = new Point(28, 124), Size = new Size(484, 32), TextAlign = ContentAlignment.MiddleLeft, BackColor = Cream, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 15, FontStyle.Bold), Text = $"Selamat datang, v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown"}" };
+        private readonly Label note = new() { Location = new Point(28, 158), Size = new Size(484, 24), BackColor = Cream, ForeColor = Muted, Font = new Font("Segoe UI", 10), Text = "Kami pasang SoundMatic untuk akun Windows Anda. Prosesnya sekitar satu menit." };
+        private readonly Label chipLocation = new() { Location = new Point(28, 192), Size = new Size(300, 26), BackColor = PeachSoft, ForeColor = Ink, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleCenter, Text = "Lokasi: %LOCALAPPDATA%\\Programs\\SoundMatic" };
+        private readonly Label chipLogin = new() { Location = new Point(338, 192), Size = new Size(174, 26), BackColor = PeachSoft, ForeColor = Ink, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleCenter, Text = "Login awal: admin / admin" };
+        private readonly Panel card = new() { Location = new Point(28, 230), Size = new Size(484, 66), BackColor = Color.White };
+        private readonly Label cardText = new() { Location = new Point(16, 10), Size = new Size(452, 46), BackColor = Color.White, ForeColor = Muted, Font = new Font("Segoe UI", 9.5f), Text = "Setelah masuk, segera ganti password di menu Profil. Data dan akun yang sudah ada tidak akan dihapus saat update." };
+        private readonly SoftProgress progress = new() { Location = new Point(28, 316), Size = new Size(484, 10) };
+        private readonly Panel footer = new() { Location = new Point(0, 368), Size = new Size(540, 62), BackColor = Color.White };
+        private readonly Button cancel = new() { Location = new Point(218, 10), Size = new Size(120, 42), Text = "Batal", FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink, Font = new Font("Segoe UI", 10, FontStyle.Bold), Cursor = Cursors.Hand };
+        private readonly Button install = new() { Location = new Point(352, 10), Size = new Size(160, 42), Text = "Pasang sekarang", FlatStyle = FlatStyle.Flat, BackColor = Orange, ForeColor = Ink, Font = new Font("Segoe UI", 10, FontStyle.Bold), Cursor = Cursors.Hand };
         private readonly bool silentUpdate;
         private static readonly string InstallerLogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -47,24 +127,55 @@ internal static class Program
         public InstallerWindow(bool silentUpdate = false)
         {
             this.silentUpdate = silentUpdate;
-            Text = "SoundMatic Setup"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Width = 540; Height = 330; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
-            BackColor = Color.FromArgb(246, 248, 252);
+            Text = "SoundMatic Setup"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
+            ClientSize = new Size(540, 430);
+            BackColor = Cream;
             Font = new Font("Segoe UI", 10);
-            var header = new Panel { Dock = DockStyle.Top, Height = 90, BackColor = Color.FromArgb(15, 23, 42), Padding = new Padding(26, 15, 26, 10) };
-            var brand = new Label { Dock = DockStyle.Top, Height = 36, Text = "SoundMatic", ForeColor = Color.White, Font = new Font("Segoe UI", 19, FontStyle.Bold) };
-            var subtitle = new Label { Dock = DockStyle.Fill, Text = "PENGATURAN APLIKASI", ForeColor = Color.FromArgb(165, 180, 252), Font = new Font("Segoe UI", 9, FontStyle.Bold) };
-            header.Controls.Add(subtitle); header.Controls.Add(brand);
-            var content = new Panel { Dock = DockStyle.Fill, Padding = new Padding(26, 8, 26, 18) };
-            status.Height = 46; status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.FromArgb(15, 23, 42);
-            note.Padding = new Padding(0, 8, 0, 8); note.ForeColor = Color.FromArgb(71, 85, 105);
-            install.Dock = DockStyle.Bottom; install.FlatStyle = FlatStyle.Flat; install.FlatAppearance.BorderSize = 0; install.BackColor = Color.FromArgb(79, 70, 229); install.ForeColor = Color.White; install.Font = new Font("Segoe UI", 10, FontStyle.Bold); install.Cursor = Cursors.Hand;
-            progress.Dock = DockStyle.Bottom;
-            content.Controls.Add(note); content.Controls.Add(progress); content.Controls.Add(install); content.Controls.Add(status);
-            ClientSize = new Size(560, 390); Controls.Add(content); Controls.Add(header); progress.Visible = false;
-            install.Click += async (_, _) => await InstallAsync();
+
+            // Orange-to-coral header and a peach rule above the footer, drawn so they stay
+            // soft and gradient-like instead of relying on flat system colours.
+            header.Paint += (_, e) =>
+            {
+                using var gradient = new LinearGradientBrush(header.ClientRectangle, Orange, Coral, LinearGradientMode.Horizontal);
+                e.Graphics.FillRectangle(gradient, header.ClientRectangle);
+            };
+            footer.Paint += (_, e) => { using var pen = new Pen(Peach); e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0); };
+            card.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var pen = new Pen(Peach);
+                using var path = Soft.RoundRect(new Rectangle(0, 0, card.Width - 1, card.Height - 1), 14);
+                e.Graphics.DrawPath(pen, path);
+            };
+            var logoStream = typeof(Program).Assembly.GetManifestResourceStream("SoundOnMatic.soundfresh-logo.png");
+            if (logoStream != null) logo.Image = Image.FromStream(logoStream);
+
+            // Rounded chips, card, logo and buttons instead of sharp rectangles.
+            logo.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, logo.Width, logo.Height), 12));
+            chipLocation.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, chipLocation.Width, chipLocation.Height), 13));
+            chipLogin.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, chipLogin.Width, chipLogin.Height), 13));
+            card.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, card.Width, card.Height), 14));
+            cancel.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, cancel.Width, cancel.Height), 21));
+            install.Region = new Region(Soft.RoundRect(new Rectangle(0, 0, install.Width, install.Height), 21));
+            cancel.FlatAppearance.BorderSize = 1;
+            cancel.FlatAppearance.BorderColor = Peach;
+            cancel.FlatAppearance.MouseOverBackColor = PeachSoft;
+            install.FlatAppearance.BorderSize = 0;
+            install.FlatAppearance.MouseOverBackColor = Color.FromArgb(234, 88, 12);
+
+            header.Controls.Add(logo); header.Controls.Add(tagline); header.Controls.Add(brand);
+            card.Controls.Add(cardText);
+            footer.Controls.Add(cancel); footer.Controls.Add(install);
+            Controls.Add(header); Controls.Add(status); Controls.Add(note);
+            Controls.Add(chipLocation); Controls.Add(chipLogin); Controls.Add(card);
+            Controls.Add(progress); Controls.Add(footer);
+            progress.Visible = false;
+            cancel.Click += (_, _) => Close();
+            install.Click += async (_, _) => { cancel.Enabled = false; await InstallAsync(); };
             if (silentUpdate)
             {
-                install.Visible = false;
+                install.Visible = false; cancel.Visible = false;
+                chipLocation.Visible = false; chipLogin.Visible = false; card.Visible = false;
                 note.Text = "Update SoundMatic sedang dipasang otomatis. Data aplikasi dan credential tetap dipertahankan.";
                 Shown += async (_, _) => await InstallAsync();
             }
@@ -138,7 +249,7 @@ internal static class Program
             {
                 Log("Instalasi gagal: " + error);
                 progress.Visible = false;
-                install.Enabled = true;
+                install.Enabled = true; cancel.Enabled = true;
                 status.Text = "Instalasi gagal";
                 MessageBox.Show(error.Message + "\n\nLog: " + InstallerLogPath, "SoundMatic Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }

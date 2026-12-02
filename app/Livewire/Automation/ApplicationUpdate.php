@@ -61,6 +61,10 @@ final class ApplicationUpdate extends Component
     #[Locked]
     public ?string $releaseUrl = null;
 
+    /** What changed in the latest release, from the GitHub release notes. */
+    #[Locked]
+    public ?string $releaseNotes = null;
+
     #[Locked]
     public ?string $installerName = null;
 
@@ -113,6 +117,7 @@ final class ApplicationUpdate extends Component
 
         $this->latestTag = (string) ($release['tag_name'] ?? '');
         $this->releaseUrl = (string) ($release['html_url'] ?? '');
+        $this->releaseNotes = $this->releaseNotesText($release['body'] ?? null);
         $asset = collect($release['assets'] ?? [])->first(function (array $asset): bool {
             $name = (string) ($asset['name'] ?? '');
 
@@ -376,6 +381,20 @@ final class ApplicationUpdate extends Component
         } catch (Throwable $error) {
             report($error);
         }
+    }
+
+    /** Plain-text release notes, trimmed so a long changelog cannot flood the dialog. */
+    private function releaseNotesText(mixed $body): ?string
+    {
+        if (! is_string($body)) {
+            return null;
+        }
+        $text = trim(str_replace(["\r\n", "\r"], "\n", strip_tags($body)));
+        if ($text === '') {
+            return null;
+        }
+
+        return mb_strlen($text) > 1200 ? rtrim(mb_substr($text, 0, 1200)).'…' : $text;
     }
 
     private function extractVersion(?string $value): ?string
