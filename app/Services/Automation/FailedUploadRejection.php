@@ -40,19 +40,28 @@ final class FailedUploadRejection
         return self::clientMessage($job, $reason, $action);
     }
 
+    /**
+     * Turns the reviewer's reason into Indonesian. English reviewer text is never
+     * copied through; only the matched Indonesian sentence is used.
+     */
     public static function platformReason(ReleaseJob $job): string
     {
         $source = trim((string) $job->soundon_rejection_reason);
+        $codeIssue = preg_match('/\b(?:upc|isrc)\b/i', $source) === 1;
         $reason = match (true) {
             preg_match('/upc.*(?:already|used|duplicate)/i', $source) === 1 => 'Kode UPC yang dicantumkan sudah digunakan untuk rilisan lain sehingga pengajuan ini belum dapat diterima.',
-            preg_match('/(?:artwork|cover).*(?:blur|buram)/i', $source) === 1 => 'Gambar sampul dinilai kurang jelas atau buram sehingga belum memenuhi pemeriksaan rilisan.',
-            preg_match('/(?:audio).*(?:ketentuan|requirement|invalid)/i', $source) === 1 => 'File audio belum memenuhi ketentuan pemeriksaan rilisan.',
-            $source !== '' && ! preg_match('/locator|SOUNDON_|stack trace|Timeout \d+ms/i', $source) => ReadableReleaseError::displayText($source),
-            default => 'Pengajuan rilisan belum disetujui. Alasan terperinci masih perlu diperiksa oleh tim Soundfresh sebelum menentukan perbaikan yang diperlukan.',
+            preg_match('/isrc/i', $source) === 1 => 'Kode ISRC pada salah satu lagu belum sesuai atau tidak dapat diverifikasi.',
+            preg_match('/upc/i', $source) === 1 => 'Kode UPC pada rilisan ini belum sesuai dengan data yang diperiksa.',
+            preg_match('/artwork|cover/i', $source) === 1 && preg_match('/blur|buram/i', $source) === 1 => 'Gambar sampul dinilai kurang jelas atau buram sehingga belum memenuhi pemeriksaan rilisan.',
+            preg_match('/artwork|cover/i', $source) === 1 && preg_match('/text|teks|match|sesuai/i', $source) === 1 => 'Teks pada sampul tidak sesuai dengan informasi rilisan. Setiap teks di sampul, seperti judul album, judul lagu, atau nama artis, harus sama dengan data rilisan.',
+            preg_match('/audio/i', $source) === 1 => 'File audio belum memenuhi ketentuan pemeriksaan rilisan.',
+            default => 'Pengajuan rilisan belum disetujui. Alasan terperinci perlu diperiksa oleh tim Soundfresh sebelum menentukan perbaikan yang diperlukan.',
         };
-        return self::clientMessage($job, $reason,
-            'Mohon periksa kembali bagian yang disebutkan pada alasan di atas. Jika terdapat data atau berkas yang perlu diperbaiki, sesuaikan pada rilisan yang sama di Soundfresh. '
-            .'Untuk kendala kode UPC, konfirmasikan penggunaannya kepada tim Soundfresh sebelum mengganti kode. Jika alasan belum jelas, hubungi tim Soundfresh agar pemeriksaan lebih lanjut dapat dilakukan.');
+        $action = 'Mohon periksa kembali bagian yang disebutkan pada alasan di atas. Jika terdapat data atau berkas yang perlu diperbaiki, sesuaikan pada rilisan yang sama di Soundfresh.'
+            .($codeIssue ? ' Untuk kendala kode UPC atau ISRC, konfirmasikan penggunaannya kepada tim Soundfresh sebelum mengganti kode.' : '')
+            .' Jika alasan belum jelas, hubungi tim Soundfresh agar pemeriksaan lebih lanjut dapat dilakukan.';
+
+        return self::clientMessage($job, $reason, $action);
     }
 
     private static function clientMessage(ReleaseJob $job, string $reason, string $action): string
