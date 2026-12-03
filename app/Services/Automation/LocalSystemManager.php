@@ -523,55 +523,55 @@ final class LocalSystemManager
     private function startWindowsArtisanProcess(array $arguments, string $pidFile, string $outputLog, string $errorLog): void
     {
         [$outputLog, $errorLog] = $this->uniqueWorkerLogs($pidFile, $outputLog, $errorLog);
-        $wrapper = base_path('bootstrap/app.php');
-        // An inline `cmd /C start ...` command loses its quoting when a
-        // Windows account/profile path contains a space. Place the exact
-        // quoted command in a local launcher file instead; cmd receives the
-        // launcher as one argument and can reliably start the detached worker.
-        $launcher = $this->writeWindowsLauncher(
-            basename($pidFile, '.pid').'.cmd',
-            'start "" /B '.$this->quoteWindowsArgument(PHP_BINARY)
-                .' '.$this->quoteWindowsArgument($wrapper)
-                .' --queue-runner '.$this->quoteWindowsArgument($pidFile)
-                .' '.implode(' ', $arguments)
-                .' > '.$this->quoteWindowsArgument($outputLog)
-                .' 2> '.$this->quoteWindowsArgument($errorLog),
+        $this->startDetachedWindowsProcess(
+            PHP_BINARY,
+            [base_path('bootstrap/app.php'), '--queue-runner', $pidFile, ...$arguments],
+            $outputLog,
+            $errorLog,
         );
-        $process = new Process(['cmd.exe', '/D', '/S', '/C', 'call', $launcher], base_path());
-        $process->setTimeout(15)->mustRun();
+    }
+
+    /**
+     * Start a detached Windows process through PowerShell Start-Process. There is no batch
+     * file and no cmd quoting, and a failure reports its own reason instead of a bare exit code.
+     *
+     * @param array<int, string> $arguments
+     */
+    private function startDetachedWindowsProcess(string $executable, array $arguments, string $outputLog, string $errorLog): void
+    {
+        $argumentLine = implode(' ', array_map(
+            fn (string $value): string => '"'.str_replace('"', '\\"', $value).'"',
+            $arguments,
+        ));
+        $script = 'Start-Process -FilePath '.$this->powerShellQuote($executable)
+            .' -ArgumentList '.$this->powerShellQuote($argumentLine)
+            .' -WindowStyle Hidden'
+            .' -RedirectStandardOutput '.$this->powerShellQuote($outputLog)
+            .' -RedirectStandardError '.$this->powerShellQuote($errorLog)
+            .' -ErrorAction Stop';
+        $encoded = base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'));
+        $process = new Process([
+            'powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded,
+        ], base_path());
+        $process->setTimeout(20)->mustRun();
+    }
+
+    private function powerShellQuote(string $value): string
+    {
+        return "'".str_replace("'", "''", $value)."'";
     }
 
     private function startWindowsNodeProcess(string $node, string $directory, string $pidFile, string $outputLog, string $errorLog): void
     {
         [$outputLog, $errorLog] = $this->uniqueWorkerLogs($pidFile, $outputLog, $errorLog);
-        $launcher = $this->writeWindowsLauncher(
-            'browser-worker.cmd',
-            'start "" /B '.$this->quoteWindowsArgument(PHP_BINARY)
-                .' '.$this->quoteWindowsArgument(base_path('bootstrap/app.php'))
-                .' --node-runner '.$this->quoteWindowsArgument($pidFile)
-                .' '.$this->quoteWindowsArgument($directory)
-                .' '.$this->quoteWindowsArgument($node)
-                .' > '.$this->quoteWindowsArgument($outputLog)
-                .' 2> '.$this->quoteWindowsArgument($errorLog),
+        $this->startDetachedWindowsProcess(
+            PHP_BINARY,
+            [base_path('bootstrap/app.php'), '--node-runner', $pidFile, $directory, $node],
+            $outputLog,
+            $errorLog,
         );
-
-        $process = new Process(['cmd.exe', '/D', '/S', '/C', 'call', $launcher], base_path());
-        $process->setTimeout(15)->mustRun();
     }
 
-    private function writeWindowsLauncher(string $name, string $command): string
-    {
-        $directory = storage_path('app');
-        if (! is_dir($directory)) {
-            mkdir($directory, 0700, true);
-        }
-        // cmd can retain the batch file while its detached child is alive.
-        // Never overwrite a previous launcher's file during a restart.
-        $launcher = $directory.DIRECTORY_SEPARATOR.pathinfo($name, PATHINFO_FILENAME).'-'.bin2hex(random_bytes(8)).'.cmd';
-        file_put_contents($launcher, "@echo off\r\n".$command."\r\n", LOCK_EX);
-
-        return $launcher;
-    }
 
     private function uniqueWorkerLogs(string $pidFile, string $outputLog, string $errorLog): array
     {
@@ -585,8 +585,4 @@ final class LocalSystemManager
         return $logs;
     }
 
-    private function quoteWindowsArgument(string $value): string
-    {
-        return '"'.str_replace('"', '""', $value).'"';
-    }
 }

@@ -248,11 +248,11 @@ internal static class Program
         private void StartAutomationServices()
         {
             Start("scheduler", Php(root), ["artisan", "schedule:work", "--no-interaction"], root, automationKey);
-            StartQueueWorker("release-automation,default", "release-queue-worker.pid", "release-worker.log", "release-worker-error.log");
-            StartQueueWorker("release-automation,default", "release-queue-worker-2.pid", "release-worker.log", "release-worker-error.log");
-            StartQueueWorker("release-automation,default", "release-queue-worker-3.pid", "release-worker.log", "release-worker-error.log");
-            StartQueueWorker("status-checks", "status-queue-worker.pid", "status-worker.log", "status-worker-error.log");
-            StartQueueWorker("soundfresh-rejects", "reject-queue-worker.pid", "reject-worker.log", "reject-worker-error.log");
+            StartQueueWorker("release-automation,default", "release-queue-worker.pid");
+            StartQueueWorker("release-automation,default", "release-queue-worker-2.pid");
+            StartQueueWorker("release-automation,default", "release-queue-worker-3.pid");
+            StartQueueWorker("status-checks", "status-queue-worker.pid");
+            StartQueueWorker("soundfresh-rejects", "reject-queue-worker.pid");
             Start("worker", Node(root), ["--env-file=.env", "dist/server.js"], Path.Combine(root, "automation-worker"), automationKey);
         }
 
@@ -546,30 +546,15 @@ internal static class Program
             // markers were created by this launch and are only a readiness hint.
             return false;
         }
-        private void StartQueueWorker(string queue, string pidFileName, string outputLog, string errorLog)
+        // No batch file: calling a .cmd through cmd.exe exits with code 1 on this machine,
+        // which stopped the release and status queues. Start the PHP supervisor directly,
+        // the same way the scheduler is started.
+        private void StartQueueWorker(string queue, string pidFileName)
         {
             var pidFile = Path.Combine(root, "storage", "app", pidFileName);
-            var wrapper = Path.Combine(root, "bootstrap", "app.php");
-            var logs = Path.Combine(root, "storage", "logs");
-            var launchId = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
-            var launcher = Path.Combine(root, "storage", "app", Path.GetFileNameWithoutExtension(pidFileName) + "-" + launchId + ".cmd");
-            outputLog = Path.GetFileNameWithoutExtension(outputLog) + "-" + launchId + ".log";
-            errorLog = Path.GetFileNameWithoutExtension(errorLog) + "-" + launchId + ".log";
-            File.WriteAllText(pidFile + ".logs.json", System.Text.Json.JsonSerializer.Serialize(new { stdout = Path.Combine(logs, outputLog), stderr = Path.Combine(logs, errorLog) }));
-            Directory.CreateDirectory(Path.GetDirectoryName(launcher)!);
-            var command = "start \"\" /B " + QuoteForCmd(Php(root)) + " " + QuoteForCmd(wrapper)
-                + " --queue-runner " + QuoteForCmd(pidFile)
-                + " queue:work database --queue=" + queue + " --sleep=2 --tries=3 --timeout=2700"
-                + " > " + QuoteForCmd(Path.Combine(logs, outputLog))
-                + " 2> " + QuoteForCmd(Path.Combine(logs, errorLog));
-            File.WriteAllText(launcher, "@echo off\r\n" + command + "\r\n");
-            var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec")!) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
-            info.ArgumentList.Add("/D"); info.ArgumentList.Add("/S"); info.ArgumentList.Add("/C"); info.ArgumentList.Add("call"); info.ArgumentList.Add(launcher);
-            info.Environment["AUTOMATION_HMAC_KEY"] = automationKey;
-            info.Environment["PLAYWRIGHT_SERVICE_URL"] = $"http://127.0.0.1:{WorkerPort}";
-            info.Environment["PLAYWRIGHT_CHROMIUM_EXECUTABLE"] = browserExecutable;
-            info.Environment["PATH"] = Path.Combine(root, "runtime", "media") + Path.PathSeparator + (info.Environment["PATH"] ?? Environment.GetEnvironmentVariable("PATH") ?? "");
-            Process.Start(info);
+            Start("queue-" + Path.GetFileNameWithoutExtension(pidFileName), Php(root),
+                ["bootstrap/app.php", "--queue-runner", pidFile, "queue:work", "database", "--queue=" + queue, "--sleep=2", "--tries=3", "--timeout=2700"],
+                root, automationKey);
         }
         private static bool IsExternalUrl(string? value)
         {
@@ -585,7 +570,6 @@ internal static class Program
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
 
-        private static string QuoteForCmd(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
         private void Start(string name, string exe, string[] args, string cwd, string key)
         {
             if (ownedServices.TryGetValue(name, out var existing))

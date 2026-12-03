@@ -28,3 +28,5 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+/scripts/installer/redist/
