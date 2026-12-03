@@ -72,6 +72,8 @@ internal static class Program
         private readonly Button closeButton = CaptionButton("✕");
         private readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly System.Windows.Forms.Timer serviceMonitor = new() { Interval = 5000 };
+        // Keeps storage/app/process-snapshot.json current so the web app reads processes without starting a child process.
+        private readonly System.Windows.Forms.Timer snapshotTimer = new() { Interval = 3000 };
         private readonly Dictionary<string, Process> ownedServices = new(StringComparer.OrdinalIgnoreCase);
         private string automationKey = "";
         private string browserExecutable = "";
@@ -103,7 +105,27 @@ internal static class Program
             Controls.Add(view); Controls.Add(status); Controls.Add(titleBar);
             Shown += async (_, _) => await StartAsync();
             serviceMonitor.Tick += async (_, _) => await RecoverServicesAsync();
+            snapshotTimer.Tick += (_, _) => WriteProcessSnapshot();
+            snapshotTimer.Start();
+            WriteProcessSnapshot();
             FormClosing += ConfirmCloseAndStopServices;
+        }
+
+        private void WriteProcessSnapshot()
+        {
+            try
+            {
+                var directory = Path.Combine(root, "storage", "app");
+                Directory.CreateDirectory(directory);
+                var path = Path.Combine(directory, "process-snapshot.json");
+                var temporary = path + ".tmp";
+                File.WriteAllText(temporary, NativeProcessSnapshot.Read());
+                File.Move(temporary, path, true);
+            }
+            catch
+            {
+                // The web app falls back to its own readers and reports why none worked.
+            }
         }
 
         // Thick-frame style keeps edge resizing, taskbar presence and Aero snap without the system caption.

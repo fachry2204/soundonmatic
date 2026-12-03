@@ -9,6 +9,7 @@ class WindowsProcessInspector
 {
     public function read(): string
     {
+        if (($shared = $this->readSharedSnapshot()) !== null) return $shared;
         if (($native = $this->readNative()) !== null) return $native;
         $failures = [];
         foreach ($this->legacyCommands() as $command) {
@@ -48,20 +49,43 @@ class WindowsProcessInspector
             $process->setTimeout(8)->run();
             if (! $process->isSuccessful() || ! is_file($snapshot)) return null;
             $data = json_decode(file_get_contents($snapshot), true, 512, JSON_THROW_ON_ERROR);
-            if (($data['complete'] ?? false) !== true || ! is_array($data['processes'] ?? null)) return null;
-            $output = '';
-            foreach ($data['processes'] as $record) {
-                if (! is_int($record['pid'] ?? null) || $record['pid'] < 1
-                    || ! is_string($record['commandLine'] ?? null) || trim($record['commandLine']) === '') return null;
-                // Keep one record per process even if an argument has newlines.
-                $command = str_replace(["\r", "\n"], ' ', $record['commandLine']);
-                $output .= "CommandLine={$command}\nProcessId={$record['pid']}\n\n";
-            }
-            return $output;
+            return is_array($data) ? $this->formatSnapshot($data) : null;
         } catch (\Throwable) {
             return null;
         } finally {
             if (is_file($snapshot)) @unlink($snapshot);
         }
+    }
+
+    /**
+     * The desktop launcher keeps this file current (every few seconds) using the same native
+     * process reader. Reading it avoids starting a child process from the web request.
+     */
+    private function readSharedSnapshot(): ?string
+    {
+        $path = storage_path('app/process-snapshot.json');
+        if (! is_file($path) || time() - (int) filemtime($path) > 15) return null;
+        try {
+            $data = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_array($data) ? $this->formatSnapshot($data) : null;
+    }
+
+    /** @param array<string, mixed> $data */
+    private function formatSnapshot(array $data): ?string
+    {
+        if (($data['complete'] ?? false) !== true || ! is_array($data['processes'] ?? null)) return null;
+        $output = '';
+        foreach ($data['processes'] as $record) {
+            if (! is_int($record['pid'] ?? null) || $record['pid'] < 1
+                || ! is_string($record['commandLine'] ?? null) || trim($record['commandLine']) === '') return null;
+            // Keep one record per process even if an argument has newlines.
+            $command = str_replace(["\r", "\n"], ' ', $record['commandLine']);
+            $output .= "CommandLine={$command}\nProcessId={$record['pid']}\n\n";
+        }
+        return $output;
     }
 }

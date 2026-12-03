@@ -4,6 +4,7 @@
     <UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <AssemblyName>SoundMatic-Setup</AssemblyName><Version>1.1.117</Version>
     <ApplicationIcon>..\assets\soundmatic-icon.ico</ApplicationIcon><Product>SoundMatic Setup</Product><Title>SoundMatic Setup</Title><Company>Soundfresh.ID</Company>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\shared\ErrorData.cs" Link="ErrorData.cs" />
@@ -11,6 +12,7 @@
     <EmbeddedResource Include="7z.exe" LogicalName="SoundOnMatic.7z.exe" />
     <EmbeddedResource Include="7z.dll" LogicalName="SoundOnMatic.7z.dll" />
     <EmbeddedResource Include="..\..\public\images\soundfresh-logo.png" LogicalName="SoundOnMatic.soundfresh-logo.png" />
+    <EmbeddedResource Include="redist\vc_redist.x64.exe" LogicalName="SoundOnMatic.vc_redist.x64.exe" />
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 </Project>

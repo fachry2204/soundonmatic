@@ -93,6 +93,9 @@ internal static class Program
         }
     }
 
+    /// <summary>Install folder for every new installation. Writing here needs administrator rights.</summary>
+    internal const string InstallDirectory = @"C:\soundmatic";
+
     private sealed class InstallerWindow : Form
     {
         // Soundfresh brand: warm off-white surfaces, peach borders, orange-to-coral header, orange primary action, black text.
@@ -110,7 +113,7 @@ internal static class Program
         private readonly Label brand = new() { Location = new Point(88, 48), Size = new Size(420, 34), BackColor = Color.Transparent, Text = "SoundMatic", ForeColor = Ink, Font = new Font("Segoe UI", 20, FontStyle.Bold) };
         private readonly Label status = new() { Location = new Point(28, 124), Size = new Size(484, 32), TextAlign = ContentAlignment.MiddleLeft, BackColor = Cream, ForeColor = Ink, Font = new Font("Segoe UI Semibold", 15, FontStyle.Bold), Text = $"Selamat datang, v{typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown"}" };
         private readonly Label note = new() { Location = new Point(28, 158), Size = new Size(484, 24), BackColor = Cream, ForeColor = Muted, Font = new Font("Segoe UI", 10), Text = "Kami pasang SoundMatic untuk akun Windows Anda. Prosesnya sekitar satu menit." };
-        private readonly Label chipLocation = new() { Location = new Point(28, 192), Size = new Size(300, 26), BackColor = PeachSoft, ForeColor = Ink, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleCenter, Text = "Lokasi: %LOCALAPPDATA%\\Programs\\SoundMatic" };
+        private readonly Label chipLocation = new() { Location = new Point(28, 192), Size = new Size(300, 26), BackColor = PeachSoft, ForeColor = Ink, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleCenter, Text = "Lokasi: " + InstallDirectory };
         private readonly Label chipLogin = new() { Location = new Point(338, 192), Size = new Size(174, 26), BackColor = PeachSoft, ForeColor = Ink, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleCenter, Text = "Login awal: admin / admin" };
         private readonly Panel card = new() { Location = new Point(28, 230), Size = new Size(484, 66), BackColor = Color.White };
         private readonly Label cardText = new() { Location = new Point(16, 10), Size = new Size(452, 46), BackColor = Color.White, ForeColor = Muted, Font = new Font("Segoe UI", 9.5f), Text = "Setelah masuk, segera ganti password di menu Profil. Data dan akun yang sudah ada tidak akan dihapus saat update." };
@@ -184,7 +187,7 @@ internal static class Program
         private async Task InstallAsync()
         {
             install.Enabled = false; progress.Visible = true;
-            var target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "SoundMatic");
+            var target = InstallDirectory;
             var temp = Path.Combine(Path.GetTempPath(), "SoundMaticSetup-" + Guid.NewGuid().ToString("N"));
             var isNewInstallation = !File.Exists(Path.Combine(target, ".env"));
             var previousVersion = isNewInstallation ? "" : ReadEnvironmentValue(File.ReadAllText(Path.Combine(target, ".env")), "SOUNDMATIC_APP_VERSION");
@@ -223,6 +226,7 @@ internal static class Program
                 await Run(Path.Combine(target, "runtime", "php", "php.exe"), "artisan soundonmatic:bootstrap", target);
                 CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SoundMatic.lnk"), Path.Combine(target, "SoundMatic.exe"), target);
                 CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "SoundMatic.lnk"), Path.Combine(target, "SoundMatic.exe"), target);
+                await InstallVisualCppRuntimeAsync(temp);
                 // Only a successful extraction, migration and bootstrap may produce
                 // this receipt. Downloading an installer is not a completed update.
                 var installedVersion = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "";
@@ -258,7 +262,7 @@ internal static class Program
 
         private static void Log(string message)
         {
-            SoundMatic.Diagnostics.ErrorData.Write(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "SoundMatic"), "instalasi", message);
+            SoundMatic.Diagnostics.ErrorData.Write(InstallDirectory, "instalasi", message);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(InstallerLogPath)!);
@@ -289,6 +293,38 @@ internal static class Program
                 });
             }
             catch { }
+        }
+
+        /// <summary>
+        /// The launcher, PHP and Node need the Microsoft Visual C++ runtime. The bundled
+        /// redistributable is installed after every installation or update; Windows asks for
+        /// administrator approval. A declined prompt or a failed install is logged, not fatal.
+        /// </summary>
+        private async Task InstallVisualCppRuntimeAsync(string temp)
+        {
+            try
+            {
+                var redist = Path.Combine(temp, "vc_redist.x64.exe");
+                ExtractResource("SoundOnMatic.vc_redist.x64.exe", redist);
+                status.Text = "Memasang Microsoft Visual C++ Runtime...";
+                Log(status.Text);
+                using var process = Process.Start(new ProcessStartInfo(redist, "/install /quiet /norestart")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                }) ?? throw new InvalidOperationException("Visual C++ Runtime gagal dimulai.");
+                await process.WaitForExitAsync();
+                // 0 = installed, 3010 = installed and a restart is needed, 1638 = a same-or-newer runtime is already present.
+                if (process.ExitCode is 0 or 3010 or 1638)
+                    Log($"Visual C++ Runtime siap (kode {process.ExitCode}).");
+                else
+                    Log($"Visual C++ Runtime belum terpasang (kode {process.ExitCode}). Jalankan ulang installer sebagai administrator.");
+            }
+            catch (Exception error)
+            {
+                Log("Visual C++ Runtime tidak dipasang: " + error.Message);
+            }
         }
 
         private static void ExtractResource(string name, string destination) { using var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new InvalidOperationException($"Resource {name} tidak ditemukan."); using var output = File.Create(destination); source.CopyTo(output); }
