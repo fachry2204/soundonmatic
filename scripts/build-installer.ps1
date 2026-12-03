@@ -1,11 +1,22 @@
 param(
-    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'SoundMatic-Setup-v1.1.117.exe'),
-    [string]$PublishDirectory = (Join-Path $PSScriptRoot 'installer\bin\publish-v1.1.117'),
+    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'SoundMatic-Setup-v1.1.118.exe'),
+    [string]$PublishDirectory = (Join-Path $PSScriptRoot 'installer\bin\publish-v1.1.118'),
     [string]$WorkerDistDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'automation-worker\dist'),
     [string]$StageDirectory = (Join-Path $PSScriptRoot 'installer\stage')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+# The Microsoft Visual C++ runtime is bundled into every installer. Fetch the official
+# redistributable when it is missing, and refuse it unless Microsoft signed it.
+$redist = Join-Path $PSScriptRoot 'installer\redist\vc_redist.x64.exe'
+if (!(Test-Path $redist)) {
+    New-Item -ItemType Directory -Path (Split-Path $redist -Parent) -Force | Out-Null
+    Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $redist -UseBasicParsing
+}
+$signature = Get-AuthenticodeSignature $redist
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+    throw "vc_redist.x64.exe is not a valid Microsoft signature: $($signature.Status)"
+}
 $stage = $StageDirectory
 $installer = Join-Path $PSScriptRoot 'installer'
 $sevenZip = 'C:\Program Files\7-Zip\7z.exe'

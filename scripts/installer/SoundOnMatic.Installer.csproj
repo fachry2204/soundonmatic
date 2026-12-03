@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
-    <AssemblyName>SoundMatic-Setup</AssemblyName><Version>1.1.117</Version>
+    <AssemblyName>SoundMatic-Setup</AssemblyName><Version>1.1.118</Version>
     <ApplicationIcon>..\assets\soundmatic-icon.ico</ApplicationIcon><Product>SoundMatic Setup</Product><Title>SoundMatic Setup</Title><Company>Soundfresh.ID</Company>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
@@ -13,6 +13,7 @@
     <EmbeddedResource Include="7z.dll" LogicalName="SoundOnMatic.7z.dll" />
     <EmbeddedResource Include="..\..\public\images\soundfresh-logo.png" LogicalName="SoundOnMatic.soundfresh-logo.png" />
     <EmbeddedResource Include="redist\vc_redist.x64.exe" LogicalName="SoundOnMatic.vc_redist.x64.exe" />
+    <EmbeddedResource Include="..\uninstall-soundmatic.ps1" LogicalName="SoundOnMatic.uninstall-soundmatic.ps1" />
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 </Project>

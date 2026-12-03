@@ -226,6 +226,10 @@ internal static class Program
                 await Run(Path.Combine(target, "runtime", "php", "php.exe"), "artisan soundonmatic:bootstrap", target);
                 CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SoundMatic.lnk"), Path.Combine(target, "SoundMatic.exe"), target);
                 CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "SoundMatic.lnk"), Path.Combine(target, "SoundMatic.exe"), target);
+                // Uninstaller: the script elevates itself when started from this shortcut.
+                ExtractResource("SoundOnMatic.uninstall-soundmatic.ps1", Path.Combine(target, "uninstall-soundmatic.ps1"));
+                File.WriteAllText(Path.Combine(target, "uninstall.cmd"), "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0uninstall-soundmatic.ps1\"\r\n");
+                CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "Uninstall SoundMatic.lnk"), Path.Combine(target, "uninstall.cmd"), target);
                 await InstallVisualCppRuntimeAsync(temp);
                 // Only a successful extraction, migration and bootstrap may produce
                 // this receipt. Downloading an installer is not a completed update.
