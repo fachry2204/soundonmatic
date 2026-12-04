@@ -580,39 +580,25 @@ final class LocalSystemManager
     }
 
     /**
-     * Start a detached Windows process through PowerShell Start-Process. There is no batch
-     * file and no cmd quoting, and a failure reports its own reason instead of a bare exit code.
+     * Start a detached Windows process directly, without cmd or PowerShell. On the target PCs the
+     * PowerShell host failed to load (error 8009001d) before any command ran, so workers never started.
+     * proc_open with bypass_shell creates the process itself; the child outlives this request.
      *
      * @param array<int, string> $arguments
      */
     private function startDetachedWindowsProcess(string $executable, array $arguments, string $outputLog, string $errorLog): void
     {
-        $argumentLine = implode(' ', array_map(
-            fn (string $value): string => '"'.str_replace('"', '\\"', $value).'"',
-            $arguments,
-        ));
-        $script = 'Start-Process -FilePath '.$this->powerShellQuote($executable)
-            .' -ArgumentList '.$this->powerShellQuote($argumentLine)
-            .' -WindowStyle Hidden'
-            .' -RedirectStandardOutput '.$this->powerShellQuote($outputLog)
-            .' -RedirectStandardError '.$this->powerShellQuote($errorLog)
-            .' -ErrorAction Stop';
-        $encoded = base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'));
-        $process = new Process([
-            'powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded,
-        ], base_path());
-        $process->setTimeout(20)->run();
-        if (! $process->isSuccessful()) {
-            // Keep PowerShell's own reason so the operator sees it without opening the log.
-            $reason = trim($process->getErrorOutput() ?: $process->getOutput());
-            throw new RuntimeException('WINDOWS_LAUNCH_FAILED:'.basename($executable).': '
-                .mb_substr($reason !== '' ? $reason : 'PowerShell keluar dengan kode '.$process->getExitCode(), 0, 400));
+        $descriptors = [
+            0 => ['file', 'NUL', 'r'],
+            1 => ['file', $outputLog, 'a'],
+            2 => ['file', $errorLog, 'a'],
+        ];
+        $process = @proc_open([$executable, ...$arguments], $descriptors, $pipes, base_path(), null, ['bypass_shell' => true]);
+        if (! is_resource($process)) {
+            $reason = (string) (error_get_last()['message'] ?? 'proc_open tidak dapat membuat proses.');
+            throw new RuntimeException('WINDOWS_LAUNCH_FAILED:'.basename($executable).': '.mb_substr($reason, 0, 400));
         }
-    }
-
-    private function powerShellQuote(string $value): string
-    {
-        return "'".str_replace("'", "''", $value)."'";
+        // The handle is intentionally left open for this request. The child kept running after the parent exited in testing.
     }
 
     private function startWindowsNodeProcess(string $node, string $directory, string $pidFile, string $outputLog, string $errorLog): void
