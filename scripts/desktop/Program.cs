@@ -74,6 +74,9 @@ internal static class Program
         private readonly System.Windows.Forms.Timer serviceMonitor = new() { Interval = 5000 };
         // Keeps storage/app/process-snapshot.json current so the web app reads processes without starting a child process.
         private readonly System.Windows.Forms.Timer snapshotTimer = new() { Interval = 3000 };
+        // The web app asks for worker stops through storage/app/launcher-stop-request.json. Ending them here
+        // uses the same .NET kill as the installer, so it does not depend on taskkill or PowerShell.
+        private readonly System.Windows.Forms.Timer stopRequestTimer = new() { Interval = 500 };
         private readonly Dictionary<string, Process> ownedServices = new(StringComparer.OrdinalIgnoreCase);
         private string automationKey = "";
         private string browserExecutable = "";
@@ -107,8 +110,23 @@ internal static class Program
             serviceMonitor.Tick += async (_, _) => await RecoverServicesAsync();
             snapshotTimer.Tick += (_, _) => WriteProcessSnapshot();
             snapshotTimer.Start();
+            stopRequestTimer.Tick += (_, _) => HandleStopRequest();
+            stopRequestTimer.Start();
             WriteProcessSnapshot();
             FormClosing += ConfirmCloseAndStopServices;
+        }
+
+        private void HandleStopRequest()
+        {
+            var file = Path.Combine(root, "storage", "app", "launcher-stop-request.json");
+            if (!File.Exists(file)) return;
+            List<int> pids;
+            try { pids = System.Text.Json.JsonSerializer.Deserialize<List<int>>(File.ReadAllText(file)) ?? []; }
+            catch (IOException) { return; } // The web app may still be writing it; try again on the next tick.
+            catch (System.Text.Json.JsonException) { pids = []; }
+            try { File.Delete(file); } catch { }
+            foreach (var pid in pids)
+                try { Process.GetProcessById(pid).Kill(entireProcessTree: true); } catch { }
         }
 
         private void WriteProcessSnapshot()

@@ -220,15 +220,23 @@ final class LocalSystemManager
     public function stopAllWorkers(): array
     {
         $this->killFailures = [];
+        $this->requestedStopPids = [];
         $this->stopScheduler();
         $this->stopQueueWorkers();
         $browser = $this->stop();
-        $deadline = microtime(true) + 5;
+        $deadline = microtime(true) + 10;
         do {
             $status = $this->status();
-            if (self::workersStopped($status)) break;
+            if (self::workersStopped($status) && ! $this->requestedPidsAlive()) break;
             usleep(200_000);
         } while (microtime(true) < $deadline);
+
+        // The launcher did not end these in time: use the system tools as a last resort.
+        foreach ($this->requestedStopPids as $pid) {
+            if ($this->windowsProcessExists($pid)) $this->terminateWithSystemTools($pid);
+        }
+        $this->requestedStopPids = [];
+        $status = $this->status();
 
         return [...$status, 'kill_failures' => $this->killFailures, 'message' => self::workersStopped($status)
             ? 'Browser worker dan seluruh queue worker berhasil dihentikan.'
@@ -243,7 +251,47 @@ final class LocalSystemManager
             && ($status['scheduler_workers'] ?? 0) === 0;
     }
 
+    /** @var list<int> PIDs handed to the desktop launcher for termination during the current stop. */
+    private array $requestedStopPids = [];
+
     private function terminateWorkerProcess(int $pid): void
+    {
+        if ($this->requestLauncherStop($pid)) {
+            $this->requestedStopPids[] = $pid;
+
+            return;
+        }
+        $this->terminateWithSystemTools($pid);
+    }
+
+    /**
+     * Ask the running desktop launcher to end the process. It uses the .NET kill that the installer
+     * also uses, so the stop does not depend on taskkill or PowerShell. Returns false when no
+     * launcher is running; its process snapshot is refreshed every 3 seconds.
+     */
+    private function requestLauncherStop(int $pid): bool
+    {
+        $snapshot = storage_path('app/process-snapshot.json');
+        if (! is_file($snapshot) || time() - (int) filemtime($snapshot) > 15) {
+            return false;
+        }
+        $file = storage_path('app/launcher-stop-request.json');
+        $pids = is_file($file) ? (array) json_decode((string) file_get_contents($file), true) : [];
+        file_put_contents($file, json_encode(array_values(array_unique([...$pids, $pid]))), LOCK_EX);
+
+        return true;
+    }
+
+    private function requestedPidsAlive(): bool
+    {
+        foreach ($this->requestedStopPids as $pid) {
+            if ($this->windowsProcessExists($pid)) return true;
+        }
+
+        return false;
+    }
+
+    private function terminateWithSystemTools(int $pid): void
     {
         try {
             // Use the absolute System32 path: a bare name depends on PATH, which is not
