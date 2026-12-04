@@ -179,6 +179,9 @@ final class Dashboard extends Component
             if (str_starts_with($error->getMessage(), 'BROWSER_WORKER_CSPRNG_FAILED:')) {
                 $this->operationError .= ' '.substr($error->getMessage(), strlen('BROWSER_WORKER_CSPRNG_FAILED: '));
             }
+            if (str_starts_with($error->getMessage(), 'WINDOWS_LAUNCH_FAILED:')) {
+                $this->operationError .= ' Alasan Windows: '.substr($error->getMessage(), strlen('WINDOWS_LAUNCH_FAILED:'));
+            }
 
             return;
         }

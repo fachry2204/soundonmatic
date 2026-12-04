@@ -601,7 +601,13 @@ final class LocalSystemManager
         $process = new Process([
             'powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded,
         ], base_path());
-        $process->setTimeout(20)->mustRun();
+        $process->setTimeout(20)->run();
+        if (! $process->isSuccessful()) {
+            // Keep PowerShell's own reason so the operator sees it without opening the log.
+            $reason = trim($process->getErrorOutput() ?: $process->getOutput());
+            throw new RuntimeException('WINDOWS_LAUNCH_FAILED:'.basename($executable).': '
+                .mb_substr($reason !== '' ? $reason : 'PowerShell keluar dengan kode '.$process->getExitCode(), 0, 400));
+        }
     }
 
     private function powerShellQuote(string $value): string
