@@ -4,6 +4,7 @@ import { verifyRequest } from "./security.js";
 import { closeContext, context, sessionContext } from "./browser/context-manager.js";
 import { navigateToReadPage } from './browser/navigation.js';
 import { soundfreshSelectors as sf } from "./selectors/soundfresh.js";
+import { collectControls, rankCandidates } from "./selectors/heal.js";
 import { Readable } from "node:stream";
 import { authSelectors } from "./selectors/auth.js";
 import { assertDraftOnly } from "./guards/draft-only.js";
@@ -58,6 +59,7 @@ const browserLimitedPaths = new Set([
     "/v1/soundfresh/releases/upload-release",
     "/v1/soundon/drafts/create",
     "/v1/selectors/discover",
+    "/v1/selectors/heal",
 ]);
 const browserConcurrency = Math.min(3, Math.max(
     1,
@@ -1003,6 +1005,30 @@ app.post("/v1/soundfresh/releases/upload-release", async (req, reply) => {
         await closeContext(browser);
     }
 });
+// Read-only: lists what is visible on a page whose step failed and ranks likely replacements. Never clicks or fills.
+app.post("/v1/selectors/heal", async (req, reply) => {
+    const body = req.body as any;
+    if (!["soundfresh", "soundon"].includes(body.platform))
+        return reply.code(422).send({ success: false, error: "INVALID_PLATFORM" });
+    const target = new URL(String(body.url));
+    if (target.origin !== new URL(baseUrl(body.platform)).origin)
+        return reply.code(403).send({ success: false, error: "DOMAIN_NOT_ALLOWED" });
+    const expected = Array.isArray(body.expected) ? body.expected.map(String).slice(0, 8) : [];
+    const step = String(body.step ?? "").slice(0, 120);
+    const browser = await sessionContext(body.session_state);
+    try {
+        const page = await browser.newPage();
+        await page.goto(target.href, { waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(body.platform === "soundon" ? 8_000 : 3_000);
+        if (/login|sign-in/i.test(page.url()))
+            return reply.code(401).send({ success: false, error: "AUTH_SESSION_EXPIRED" });
+        const controls = await collectControls(page);
+        return { success: true, data: { candidates: rankCandidates(controls, expected, step), controls: controls.map((control) => control.name) } };
+    } finally {
+        await closeContext(browser);
+    }
+});
+
 app.post("/v1/selectors/discover", async (req, reply) => {
     const body = req.body as any;
     if (!["soundfresh", "soundon"].includes(body.platform))

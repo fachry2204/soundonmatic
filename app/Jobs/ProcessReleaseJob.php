@@ -18,6 +18,7 @@ use App\Models\ReleaseJob as Release;
 use App\Services\Automation\AttentionNotifier;
 use App\Services\Automation\AutomationErrorClassifier;
 use App\Services\Automation\PlaywrightClient;
+use App\Services\Automation\UiChangeReporter;
 use App\Services\Automation\SessionManager;
 use App\Services\SoundOn\MetadataFieldSynchronizer;
 use App\Services\SoundOn\SoundOnMetadataMapper;
@@ -326,6 +327,12 @@ final class ProcessReleaseJob implements ShouldQueue
             $location = $e instanceof WorkerStepFailure ? $e->locationSummary() : null;
             if ($location !== null) {
                 $message = trim($message.' '.$location);
+            }
+            // A changed platform UI is recorded with read-only evidence for review. Reporting must never change the job outcome.
+            try {
+                app(UiChangeReporter::class)->report($rawError, $job->id);
+            } catch (Throwable $reportError) {
+                report($reportError);
             }
             if ($classification['disposition'] === 'needs_attention') {
                 $job->update(['status' => ReleaseJobStatus::NeedsAttention, 'error_code' => $classification['code'], 'error_message' => $message]);

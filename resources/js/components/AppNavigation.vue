@@ -11,6 +11,7 @@ const props = defineProps({
     canManageUsers: Boolean,
     dashboardUrl: String,
     releaseStatusUrl: String,
+    syncronUrl: String,
     reviewsUrl: String,
     sessionsUrl: String,
     updateUrl: String,
@@ -23,6 +24,7 @@ const props = defineProps({
 const items = computed(() => [
     { label: 'Dashboard', href: props.dashboardUrl, icon: 'grid', show: props.canViewDashboard },
     { label: 'Cek Status Rilis', href: props.releaseStatusUrl, icon: 'status', show: true },
+    { label: 'Syncron', href: props.syncronUrl, icon: 'status', show: true },
     { label: 'Review', href: props.reviewsUrl, icon: 'status', show: true },
     { label: 'Kelola User', href: props.usersUrl, icon: 'users', show: props.canManageUsers },
     { label: 'Pengaturan Platform', href: props.sessionsUrl, icon: 'settings', show: props.canManageSessions },

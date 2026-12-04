@@ -202,6 +202,19 @@ final class PlaywrightClient
         return $this->post('/v1/jobs/'.rawurlencode($jobId).'/cancel', []);
     }
 
+    /**
+     * Read-only probe of a page whose step failed: visible controls plus ranked replacement candidates.
+     * The worker never clicks during this call.
+     *
+     * @param  list<string>  $expected
+     */
+    public function healSelector(string $platform, string $step, array $expected, string $url, ?array $sessionState = null): array
+    {
+        return $this->post('/v1/selectors/heal', [
+            'platform' => $platform, 'step' => $step, 'expected' => $expected, 'url' => $url, 'session_state' => $sessionState,
+        ]);
+    }
+
     public function cancelAll(): array
     {
         return $this->post('/v1/jobs/cancel-all', []);
