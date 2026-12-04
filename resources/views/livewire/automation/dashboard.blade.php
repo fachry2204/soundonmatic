@@ -21,6 +21,9 @@
         @if ($operationError)
             <div role="alert" class="mb-6 info-banner" style="border-color:#f4b8bf;background:#fff1f3;color:#a72f3d">
                 <div><strong>Proses tidak dapat dilanjutkan.</strong> {{ $operationError }}</div>
+                @if ($bugReportUrl)
+                    <div><a href="{{ $bugReportUrl }}" target="_blank" rel="noopener">Buka laporan di GitHub</a> (periksa isinya, lalu klik Commit changes)</div>
+                @endif
             </div>
         @endif
 

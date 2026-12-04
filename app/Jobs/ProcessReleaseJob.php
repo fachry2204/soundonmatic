@@ -334,6 +334,14 @@ final class ProcessReleaseJob implements ShouldQueue
             } catch (Throwable $reportError) {
                 report($reportError);
             }
+            try {
+                $report = app(\App\Services\Support\BugReportService::class)->submit('release.job', $rawError, [
+                    'release_job_id' => $job->id, 'error_code' => $classification['code'] ?? null,
+                ]);
+                $message = trim($message.' ID laporan: '.$report['id'].'.');
+            } catch (Throwable $reportError) {
+                report($reportError);
+            }
             if ($classification['disposition'] === 'needs_attention') {
                 $job->update(['status' => ReleaseJobStatus::NeedsAttention, 'error_code' => $classification['code'], 'error_message' => $message]);
                 $this->event($job, 'release_needs_attention', $message);

@@ -46,6 +46,7 @@ final class Dashboard extends Component
     public ?string $uploadMessage = null;
 
     public ?string $operationError = null;
+    public ?string $bugReportUrl = null;
 
     public bool $showWorkerOperationModal = false;
 
@@ -128,6 +129,7 @@ final class Dashboard extends Component
         Gate::authorize('automation.run');
         $this->configurationError = null;
         $this->operationError = null;
+        $this->bugReportUrl = null;
         $this->uploadMessage = null;
         $this->monitorRunId = null;
         $this->selectedReleaseJobs = [];
@@ -176,6 +178,15 @@ final class Dashboard extends Component
                 'exception_class' => $error::class,
             ]);
             $this->operationError = 'Pengambilan gagal saat '.$stage.'. Kode pemeriksaan: '.$diagnosticId.'. Periksa storage/logs/laravel.log dengan kode tersebut.';
+            try {
+                $report = app(\App\Services\Support\BugReportService::class)->submit('dashboard.start', $error->getMessage(), [
+                    'diagnostic_id' => $diagnosticId, 'stage' => $stage, 'exception_class' => $error::class,
+                ]);
+                $this->operationError .= ' ID laporan: '.$report['id'].'.';
+                $this->bugReportUrl = $report['url'];
+            } catch (Throwable $reportError) {
+                report($reportError);
+            }
             if (str_starts_with($error->getMessage(), 'BROWSER_WORKER_CSPRNG_FAILED:')) {
                 $this->operationError .= ' '.substr($error->getMessage(), strlen('BROWSER_WORKER_CSPRNG_FAILED: '));
             }
