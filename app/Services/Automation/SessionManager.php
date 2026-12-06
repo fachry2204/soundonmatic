@@ -8,6 +8,7 @@ use App\Enums\Platform;
 use App\Exceptions\BrowserWorkerException;
 use App\Exceptions\CredentialsNotConfiguredException;
 use App\Models\AutomationAccount;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -20,8 +21,13 @@ final class SessionManager
     {
         // Queue workers can need the same account simultaneously. Serialize
         // validation/login so only one browser refreshes a saved session.
-        return \Illuminate\Support\Facades\Cache::lock('platform-session:'.$platform->value, 240)
-            ->block(210, fn () => $this->ensureLocked($platform));
+        try {
+            return \Illuminate\Support\Facades\Cache::lock('platform-session:'.$platform->value, 240)
+                ->block(210, fn () => $this->ensureLocked($platform));
+        } catch (LockTimeoutException) {
+            // Laravel's exception has no message; without this the report shows an empty reason.
+            throw new BrowserWorkerException('session_busy', 'Sesi '.$platform->value.' sedang dipakai proses lain. Tunggu beberapa menit lalu coba lagi.');
+        }
     }
 
     private function ensureLocked(Platform $platform): AutomationAccount
