@@ -206,4 +206,20 @@ describe("duplicate gate uses the SoundOn search API", () => {
         await expect(findReleaseStatuses(page, [{ key: "1", title: "Dancing Through The Struggle", artist: "HDX Soundworks" }], true))
             .rejects.toThrow("SOUNDON_SEARCH_UNCONFIRMED");
     });
+
+    it("falls back to the title query when the artist has more than 60 albums", async () => {
+        const full = { total: 118, albumList: albumsFor(Array.from({ length: 20 }, (_, i) => `Song ${i}`)) };
+        const small = { total: 1, albumList: albumsFor(["Other Song"]) };
+        const page = {
+            url: () => "https://www.soundon.global/library/list",
+            request: {
+                post: async (_url: string, options: { data: { queries: Array<{ queryFields: number[] }> } }) => {
+                    const body = options.data.queries[0]!.queryFields[0] === 2 ? full : small;
+                    return { ok: () => true, status: () => 200, json: async () => body };
+                },
+            },
+        } as never;
+        const result = await findReleaseStatuses(page, [{ key: "1", title: "Dancing Through The Struggle", artist: "HDX Soundworks" }], true);
+        expect(result["1"]).toBeUndefined();
+    });
 });

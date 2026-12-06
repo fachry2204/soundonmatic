@@ -45,6 +45,9 @@ final class ReviewManuallyVerifiedDraft implements ShouldQueue
                     'key' => (string) $job->id, 'title' => (string) $job->release_title, 'artist' => (string) $job->artist_name,
                 ]], $soundon->fresh()->session_state_encrypted);
                 $release = $matches[(string) $job->id] ?? null;
+                if (is_array($release) && ($release['found'] ?? null) === false && isset($release['error'])) {
+                    throw new \RuntimeException((string) $release['error']);
+                }
                 if (is_array($release) && ($release['found'] ?? false) === true) {
                     $query = [];
                     parse_str((string) parse_url((string) ($release['release_url'] ?? ''), PHP_URL_QUERY), $query);

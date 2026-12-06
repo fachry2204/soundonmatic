@@ -343,7 +343,9 @@ internal static class Program
                 try
                 {
                     if (!BelongsToInstallation(process, normalizedTarget)) continue;
-                    if (!process.CloseMainWindow()) process.Kill(entireProcessTree: true);
+                    // Never kill the host's process tree: the launcher started this
+                    // installer, so a tree kill would terminate the installer too.
+                    if (!process.CloseMainWindow()) process.Kill();
                     await WaitOrKill(process);
                 }
                 catch { TryKill(process); }
@@ -461,12 +463,12 @@ internal static class Program
         private static async Task WaitOrKill(Process process)
         {
             try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8)); }
-            catch { process.Kill(entireProcessTree: true); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8)); }
+            catch { process.Kill(); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8)); }
         }
 
         private static void TryKill(Process process)
         {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            try { if (!process.HasExited) process.Kill(); } catch { }
         }
 
         private static bool IsFileLocked(string path)

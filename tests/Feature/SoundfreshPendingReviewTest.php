@@ -79,23 +79,18 @@ final class SoundfreshPendingReviewTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_submitted_soundon_match_blocks_upload_and_enables_status_change(): void
+    public function test_duplicate_check_does_not_scan_all_releases_soundon(): void
     {
         $this->accounts();
         Queue::fake();
         $record = $this->release(['error_code' => 'DUPLICATE_CHECK_PENDING']);
         Http::fake([
             '*/v1/soundon/drafts/find-many' => Http::response(['success' => true, 'data' => ['matches' => []]]),
-            '*/v1/soundon/releases/statuses' => Http::response(['success' => true, 'data' => ['matches' => [
-                $record->id => ['found' => true, 'release_id' => '7712024909908609032', 'status' => 'approved', 'release_url' => 'https://www.soundon.global/library/list'],
-            ]]]),
         ]);
         app()->call([new CheckPendingReleaseDuplicates([$record->id], $record->automation_run_id), 'handle']);
-        $this->assertSame('DUPLICATE_RELEASE_FOUND', $record->fresh()->error_code);
-        $this->assertTrue($record->fresh()->canChangeSoundfreshToUnderReview());
-        $this->assertSame('pending', $record->fresh()->soundfresh_workflow_status);
-        Http::assertSent(fn ($request) => ($request['strict_artist'] ?? false) === true);
-        Queue::assertNotPushed(ProcessReleaseJob::class);
+        $this->assertNull($record->fresh()->error_code);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/v1/soundon/drafts/find-many'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/v1/soundon/releases/statuses'));
     }
 
     public function test_submitted_release_is_rechecked_before_soundfresh_is_changed(): void
