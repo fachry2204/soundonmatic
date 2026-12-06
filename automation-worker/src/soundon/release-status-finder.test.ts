@@ -174,3 +174,36 @@ describe("findReleaseStatuses", () => {
         }
     });
 });
+
+describe("duplicate gate uses the SoundOn search API", () => {
+    const albumsFor = (titles: string[]) => titles.map((title, index) => ({ albumId: `id-${index}`, title, artistList: ["HDX Soundworks"] }));
+    const fakePage = (pages: Array<{ total: number; albumList: unknown[] }>, requests: unknown[] = []) => ({
+        url: () => "https://www.soundon.global/library/list",
+        request: {
+            post: async (_url: string, options: { data: { offset: number } }) => {
+                requests.push(options.data.offset);
+                const body = pages[options.data.offset / 20] ?? { total: 0, albumList: [] };
+                return { ok: () => true, status: () => 200, json: async () => body };
+            },
+        },
+    }) as never;
+
+    it("finds an exact title by artist without touching the table", async () => {
+        const page = fakePage([{ total: 2, albumList: albumsFor(["Other Song", "Dancing Through The Struggle"]) }]);
+        const result = await findReleaseStatuses(page, [{ key: "1", title: "Dancing Through The Struggle", artist: "HDX Soundworks" }], true);
+        expect(result["1"]).toMatchObject({ found: true, release_id: "id-1", status: null });
+    });
+
+    it("reports no match when the exact title is absent", async () => {
+        const page = fakePage([{ total: 1, albumList: albumsFor(["Struggle"]) }]);
+        const result = await findReleaseStatuses(page, [{ key: "1", title: "Dancing Through The Struggle", artist: "HDX Soundworks" }], true);
+        expect(result["1"]).toBeUndefined();
+    });
+
+    it("fails closed when the artist has more albums than the API can list", async () => {
+        const full = { total: 118, albumList: albumsFor(Array.from({ length: 20 }, (_, i) => `Song ${i}`)) };
+        const page = fakePage([full, full, full]);
+        await expect(findReleaseStatuses(page, [{ key: "1", title: "Dancing Through The Struggle", artist: "HDX Soundworks" }], true))
+            .rejects.toThrow("SOUNDON_SEARCH_UNCONFIRMED");
+    });
+});

@@ -6,8 +6,9 @@ export type LastUpdatedLookup = { key: string; title: string; artist: string };
 export type ReleaseStatusMatch = {
     found: true;
     release_id?: string;
-    status: SoundOnReleaseStatus;
-    release_url: string;
+    // Null for duplicate-gate matches: the search API does not expose a status label.
+    status: SoundOnReleaseStatus | null;
+    release_url: string | null;
     upc: string | null;
     isrcs: string[];
     reason: string | null;
@@ -333,6 +334,29 @@ export async function candidateFor(page: Page, title: string, artist: string, st
     return index >= 0 ? rows.nth(index) : null;
 }
 
+// The duplicate gate asks SoundOn's search API instead of driving the table.
+// The API returns at most 60 albums per query, so search by artist (a short list
+// for one label) and compare exact titles locally. A title-only query can miss
+// a real duplicate on a crowded catalogue.
+async function duplicateByArtistApi(page: Page, lookup: ReleaseStatusLookup): Promise<ReleaseStatusResult | null> {
+    const wantedTitle = normalize(lookup.title);
+    const wantedArtist = normalize(lookup.artist);
+    const endpoint = new URL("/api/search/entity", page.url()).toString();
+    for (let offset = 0; offset < 60; offset += 20) {
+        const response = await page.request.post(endpoint, {
+            headers: { "Content-Type": "application/json" },
+            data: { albumFilter: {}, queries: [{ queryValue: lookup.artist, queryFields: [2] }], sorters: [{ field: "create_time", asc: false }], withSongCount: true, withPresaveLink: false, offset, count: 20, entity: 2 },
+        });
+        if (!response.ok()) throw new Error(`SOUNDON_SEARCH_UNCONFIRMED:Pencarian SoundOn gagal (HTTP ${response.status()}).`);
+        const body = await response.json() as { total: number; albumList?: Array<{ albumId: string; title: string; artistList?: string[] }> };
+        const list = body.albumList ?? [];
+        const hit = list.find((album) => normalize(album.title) === wantedTitle && (album.artistList ?? []).some((name) => normalize(name) === wantedArtist));
+        if (hit) return { found: true, release_id: hit.albumId, status: null, release_url: null, upc: null, isrcs: [], reason: null };
+        if (list.length < 20 || offset + 20 >= body.total) return null;
+    }
+    throw new Error("SOUNDON_SEARCH_UNCONFIRMED:Artis memiliki lebih dari 60 album di SoundOn; kecocokan judul belum dapat dipastikan.");
+}
+
 export async function findReleaseStatuses(page: Page, lookups: ReleaseStatusLookup[], strictArtist = false): Promise<Record<string, ReleaseStatusResult>> {
     const matches: Record<string, ReleaseStatusResult> = {};
 
@@ -343,19 +367,8 @@ export async function findReleaseStatuses(page: Page, lookups: ReleaseStatusLook
     if (strictArtist) {
         for (const lookup of lookups) {
             if (!normalize(lookup.title) || !normalize(lookup.artist)) continue;
-            await search(page, lookup.title);
-            const candidate = await candidateFor(page, lookup.title, lookup.artist, true);
-            if (!candidate) continue;
-            const status = await statusFromCandidate(candidate) ?? "under_review";
-            matches[lookup.key] = {
-                found: true,
-                release_id: (await candidate.getAttribute('data-row-key')) ?? undefined,
-                status,
-                release_url: await releaseUrl(page, candidate),
-                upc: null,
-                isrcs: [],
-                reason: null,
-            };
+            const match = await duplicateByArtistApi(page, lookup);
+            if (match) matches[lookup.key] = match;
         }
         return matches;
     }

@@ -169,6 +169,9 @@ final class CheckPendingReleaseDuplicates implements ShouldQueue
                 $uploader->handle($uploadIds);
             }
         } catch (Throwable $exception) {
+            $report = app(\App\Services\Support\BugReportService::class)->submit('duplicate.check', $exception->getMessage(), [
+                'phase' => $phase, 'automation_run_id' => $this->automationRunId,
+            ]);
             ReleaseJob::query()
                 ->whereIn('id', $jobs->pluck('id'))
                 ->where('error_code', 'DUPLICATE_CHECK_PENDING')
@@ -176,7 +179,7 @@ final class CheckPendingReleaseDuplicates implements ShouldQueue
                     'status' => ReleaseJobStatus::NeedsAttention,
                     'progress_label' => 'Pemeriksaan duplikat gagal',
                     'error_code' => 'DUPLICATE_CHECK_FAILED',
-                    'error_message' => "Upload dinonaktifkan karena pemeriksaan duplikat gagal pada {$phase}: ".$exception->getMessage(),
+                    'error_message' => "Upload dinonaktifkan karena pemeriksaan duplikat gagal pada {$phase}: ".$exception->getMessage().' ID laporan: '.$report['id'].'.',
                     'finished_at' => now(),
                 ]);
             $run = AutomationRun::query()->find($this->automationRunId);
