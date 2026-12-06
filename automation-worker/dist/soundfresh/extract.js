@@ -2,6 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { locate, readField } from "../selectors/registry.js";
+/** Soundfresh shows its lyrics button in the UI language: "Show/Hide Lyrics" or "Tampilkan/Sembunyikan Lirik". */
+export const LYRICS_TOGGLE_NAME = /(?:show|tampilkan)\s*\/\s*(?:hide|sembunyikan)\s+(?:lyrics|lirik)/i;
 export const cleanArtist = (value) => String(value ?? "")
     .replace(/\blanguage\b/gi, "")
     .replace(/\s+/g, " ")
@@ -40,23 +42,30 @@ const normalizeUpc = (value) => {
 };
 /** Open and read only the lyrics belonging to this track, preserving line breaks. */
 export async function extractTrackLyrics(track) {
-    const toggle = track.getByRole('button', { name: /show\s*\/\s*hide\s+lyrics/i })
-        .or(track.getByRole('link', { name: /show\s*\/\s*hide\s+lyrics/i })).first();
-    if (!await toggle.count()) {
-        const field = track.locator('textarea[name*="lyric" i], textarea[id*="lyric" i]').first();
-        return await field.count() ? (await field.inputValue()).replace(/\r\n?/g, '\n').trim() || null : null;
+    // Bootstrap accordions may close the previous track when the next one opens.
+    // Reopen this track immediately before looking for its visible lyrics button.
+    const header = track.locator(':scope > .accordion-header button').first();
+    if (await header.count() && await header.getAttribute('aria-expanded') !== 'true') {
+        await header.click({ timeout: 8_000 });
     }
-    const wasExpanded = await toggle.getAttribute('aria-expanded') === 'true';
-    if (!wasExpanded) {
+    const toggle = track.getByRole('button', { name: LYRICS_TOGGLE_NAME })
+        .or(track.getByRole('link', { name: LYRICS_TOGGLE_NAME })).first();
+    // Wait for the track's collapse animation before deciding it has no lyrics.
+    const existingToggle = track.getByRole('button', { name: LYRICS_TOGGLE_NAME, includeHidden: true })
+        .or(track.getByRole('link', { name: LYRICS_TOGGLE_NAME, includeHidden: true })).first();
+    if (await existingToggle.count()) {
         try {
-            await toggle.click({ timeout: 8_000 });
+            await existingToggle.waitFor({ state: 'visible', timeout: 8_000 });
         }
         catch {
             throw new Error('SOUNDFRESH_UI_CHANGED:lyrics_toggle_not_visible');
         }
     }
-    await track.page().waitForTimeout(500);
-    const result = await toggle.evaluate((button) => {
+    if (!await toggle.count()) {
+        const field = track.locator('textarea[name*="lyric" i], textarea[id*="lyric" i]').first();
+        return await field.count() ? (await field.inputValue()).replace(/\r\n?/g, '\n').trim() || null : null;
+    }
+    const readLyrics = () => toggle.evaluate((button) => {
         const root = button.closest('.accordion-item');
         if (!root)
             return null;
@@ -94,6 +103,28 @@ export async function extractTrackLyrics(track) {
         const value = input ? input.value : textContent.innerText;
         return (value ?? '').replace(/\r\n?/g, '\n').trim();
     });
+    // Soundfresh's toggle does not always expose aria-expanded. Read an already
+    // open box first so retries do not hide it again.
+    let result = await readLyrics();
+    if (result === null) {
+        try {
+            await toggle.click({ timeout: 8_000 });
+        }
+        catch {
+            throw new Error('SOUNDFRESH_UI_CHANGED:lyrics_toggle_not_visible');
+        }
+    }
+    // Soundfresh may reveal the box before its text arrives. A visible but
+    // empty box is not yet evidence that this track has no lyrics.
+    if (!result) {
+        const deadline = Date.now() + 5_000;
+        do {
+            result = await readLyrics();
+            if (result)
+                break;
+            await track.page().waitForTimeout(100);
+        } while (Date.now() < deadline);
+    }
     if (result === null)
         throw new Error('SOUNDFRESH_UI_CHANGED:lyrics_content');
     const target = (await toggle.getAttribute('aria-controls')) || (await toggle.getAttribute('data-bs-target')) || (await toggle.getAttribute('data-target')) || '';
@@ -211,7 +242,7 @@ async function extractSoundfreshDetail(page) {
                 if (cells.length < 2)
                     continue;
                 const key = text(cells[0]);
-                const value = /^primary artists?$/i.test(key)
+                const value = /^(?:primary artists?|featured artists?|contributors|production\s*\/\s*engineering|authors?|songwriters?)$/i.test(key)
                     ? primaryArtistText(cells[1])
                     : text(cells[1]);
                 if (key && value && (!values[key] || values[key].trim() === ""))
@@ -248,7 +279,7 @@ async function extractSoundfreshDetail(page) {
             if (cells.length < 2)
                 continue;
             const key = text(cells[0]);
-            const value = /^primary artists?$/i.test(key)
+            const value = /^(?:primary artists?|featured artists?|contributors|production\s*\/\s*engineering|authors?|songwriters?)$/i.test(key)
                 ? primaryArtistText(cells[1])
                 : text(cells[1]);
             if (key &&

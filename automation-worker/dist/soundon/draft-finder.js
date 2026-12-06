@@ -85,9 +85,8 @@ async function waitForDraftResults(page, searchedTitle) {
         last = snapshot;
         if (!state.busy && (state.rows.trim() || state.empty)
             && Date.now() - started >= 2500 && Date.now() - stableSince >= 1000) {
-            await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {
-                throw new Error('DRAFT_LOOKUP_UNCONFIRMED:Pencarian draft belum selesai memuat data');
-            });
+            // No networkidle gate: SoundOn keeps background requests open, so it
+            // never settles. The stable, non-busy list checked above is enough.
             // An unchanged, unrelated list is not proof that SoundOn applied
             // its search. Allow absence only for an explicit empty state or a
             // result containing the searched title; otherwise fail closed.

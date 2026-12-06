@@ -5,6 +5,7 @@ import { findDraft } from "./draft-finder.js";
 import { navigateToReadPage } from '../browser/navigation.js';
 import { orderedAlbumTracks, assertAlbumOrder } from "./album-order.js";
 import { confirmAlbumDraft } from './album-draft-confirmation.js';
+import { markStep } from "./step-tracker.js";
 const forbidden = /submit|publish|distribute|send for review|release now/i;
 const entityResultTimeout = 20_000;
 const entitySubmitTimeout = 8_000;
@@ -204,7 +205,7 @@ async function createKnownSoundOnDraft(page, metadata) {
     await continueWithCurrentReleaseDate(page);
     let releaseDateSet = await setTextIfPresent(page, ["Release date", "Planned release date"], normalizeDate(metadata.release_date));
     if (!track.instrumental && track.lyrics)
-        await setTextField(page, "Lyrics", String(track.lyrics));
+        await setTrackLyrics(page, String(track.lyrics));
     const next = page.getByRole("button", { name: "Next", exact: true });
     if ((await next.count()) === 1) {
         await resilientClick(next);
@@ -312,6 +313,7 @@ async function createKnownSoundOnDraft(page, metadata) {
     if (forbidden.test(await save.innerText()))
         throw new Error("DANGEROUS_SELECTOR_BLOCKED");
     assertNoSkippedFields(page);
+    markStep(page, "save_draft");
     await resilientClick(save);
     await page.waitForTimeout(3_000);
     await assertNoValidationErrors(page, 10_000);
@@ -334,6 +336,7 @@ async function createKnownSoundOnAlbumDraft(page, metadata, tracks) {
     const stage = (next) => {
         console.info(JSON.stringify({ event: 'album_stage', release: metadata.title, stage: stageName, elapsed_ms: Date.now() - stageStarted, next }));
         stageName = next;
+        markStep(page, `album_stage:${next}`);
         stageStarted = Date.now();
     };
     await openAlbumReleaseForm(page);
@@ -463,7 +466,7 @@ async function createKnownSoundOnAlbumDraft(page, metadata, tracks) {
         if (hasUpc && track.isrc)
             await setTextField(page, "ISRC", String(track.isrc), true);
         if (!track.instrumental && track.lyrics)
-            await setTextField(page, "Lyrics", String(track.lyrics));
+            await setTrackLyrics(page, String(track.lyrics));
     }
     stage('release_distribution');
     await advanceWizardStep(page);
@@ -504,6 +507,7 @@ async function createKnownSoundOnAlbumDraft(page, metadata, tracks) {
     return found;
 }
 export async function selectAlbumTrack(page, filename) {
+    markStep(page, `album_track:${filename}`);
     const cards = page.locator("details").filter({ has: page.locator('[data-formik-id^="tracks."][data-formik-id$=".title"]') });
     const target = cards.filter({ has: page.locator("summary").getByText(filename, { exact: true }) });
     if (await target.count() !== 1)
@@ -536,19 +540,41 @@ export async function selectAlbumTrack(page, filename) {
 export async function acknowledgeSelectionUpdated(page) {
     // This informational notice can appear as soon as distribution choices
     // change, well before Save. Never click a generic Got it in another dialog.
-    const notice = page.locator('dialog[open],[role="dialog"],[role="alertdialog"],.semi-modal,.semi-modal-content')
-        .filter({ has: page.locator('.semi-modal-title,[role="heading"],h1,h2,h3').filter({ hasText: /^Selection updated$/i }) })
-        .filter({ visible: true }).last();
+    const title = page.locator('.semi-modal-title,[role="heading"],h1,h2,h3').filter({ hasText: /^\s*Selection updated\s*$/i });
+    // The footer may be a sibling of .semi-modal-content. Prefer the full
+    // modal so the notice's acknowledgement remains inside our scope.
+    const roots = page.locator('dialog[open],[role="dialog"],[role="alertdialog"],.semi-modal')
+        .filter({ has: title }).filter({ visible: true });
+    const notice = await roots.count() ? roots.last() : page.locator('.semi-modal-wrap,.semi-modal-content')
+        .filter({ has: title }).filter({ visible: true }).first();
     if (!await notice.count())
         return;
-    const acknowledge = notice.getByRole('button', { name: /^Got it$/i }).filter({ visible: true }).last();
-    await acknowledge.waitFor({ state: 'visible', timeout: 3000 }).catch(() => undefined);
-    if (!await acknowledge.count())
-        throw new Error('SOUNDON_UI_CHANGED:selection_updated_acknowledgement');
-    await acknowledge.click({ timeout: 3000 });
-    const closed = await notice.waitFor({ state: 'hidden', timeout: 3000 }).then(() => true).catch(() => false);
-    if (!closed)
-        throw new Error('SOUNDON_UI_CHANGED:selection_updated_not_closed');
+    const acknowledge = notice.getByRole('button', { name: /^\s*(?:Got it[.!]?|OK|Okay|Understood|Mengerti|Saya mengerti)\s*$/i }).filter({ visible: true }).last();
+    // A transient notice may disappear while its footer is rendering.
+    const deadline = Date.now() + 8000;
+    while (await notice.isVisible().catch(() => false)) {
+        if (await acknowledge.isVisible().catch(() => false) && await acknowledge.isEnabled().catch(() => false))
+            break;
+        if (Date.now() >= deadline)
+            break;
+        await page.waitForTimeout(100);
+    }
+    if (!await notice.isVisible().catch(() => false))
+        return;
+    if (await acknowledge.isVisible().catch(() => false) && await acknowledge.isEnabled().catch(() => false)) {
+        await acknowledge.click({ timeout: 8000 });
+    }
+    else {
+        // Its footer did not render: close the notice with its own close control, or Escape.
+        // The notice is informational (it only reports removed monetization options), so
+        // closing it and continuing to save the draft is the intended result.
+        const close = notice.locator('.semi-modal-close, [aria-label="Close"], [aria-label="Tutup"]').filter({ visible: true }).first();
+        if (await close.count())
+            await close.click({ timeout: 4000 }).catch(() => undefined);
+        else
+            await page.keyboard.press('Escape').catch(() => undefined);
+    }
+    await notice.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => undefined);
 }
 export async function continueWithCurrentReleaseDate(page, waitForAppearance = true) {
     await acknowledgeSelectionUpdated(page);
@@ -838,6 +864,7 @@ async function setContributorWithFallback(page, label, name, role, primaryArtist
     await setSearchField(page, label, name, false, 0, role);
 }
 export async function advanceWizardStep(page) {
+    markStep(page, "wizard_next");
     const next = page.getByRole("button", {
         name: "Next",
         exact: true,
@@ -978,7 +1005,50 @@ export async function setRightsHolderDefaults(page, recordLabelRequired = false)
         }
     }
 }
+export async function setTrackLyrics(page, lyrics) {
+    markStep(page, "lyrics");
+    const value = lyrics.replace(/\r\n?/g, '\n');
+    if (!value.trim())
+        return;
+    if (value.length > 20000)
+        throw new Error('SOUNDON_FORM_VALIDATION:lyrics_too_long:limit=20000');
+    const name = /^\s*(?:Lyrics|Lirik)(?:\s*\((?:Optional|Opsional)\))?\s*[:*]?\s*$/i;
+    let inputs = page.getByLabel(name).and(page.locator('textarea:visible'));
+    if (!await inputs.count()) {
+        let labels = page.locator('.soundon-formik-field-label,label').filter({ hasText: name, visible: true });
+        if (!await labels.count())
+            labels = page.getByText(name).filter({ visible: true });
+        const candidates = [];
+        for (let index = 0; index < await labels.count(); index++) {
+            let container = labels.nth(index).locator('..');
+            for (let depth = 0; depth < 4; depth++) {
+                const textareas = container.locator('textarea:visible');
+                if (await textareas.count()) {
+                    if (await textareas.count() === 1)
+                        candidates.push(textareas);
+                    break;
+                }
+                container = container.locator('..');
+            }
+        }
+        if (candidates.length)
+            inputs = candidates.reduce((all, candidate) => all.or(candidate));
+    }
+    if (await inputs.count() !== 1)
+        throw new Error('SOUNDON_UI_CHANGED:lyrics_input_missing_or_ambiguous');
+    const input = inputs.first();
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await pasteInputValue(input, value);
+        await input.press('Tab');
+        await page.waitForTimeout(300);
+        if ((await input.inputValue()).replace(/\r\n?/g, '\n') === value)
+            return;
+    }
+    // Do not put the client's complete lyrics into error logs.
+    throw new Error('SOUNDON_FIELD_NOT_PERSISTED:Lyrics:lirik_kosong_atau_berubah_setelah_diisi');
+}
 export async function setTextField(page, label, value, optional = false) {
+    markStep(page, `field:${label}`);
     if (!value && optional)
         return;
     // A failed/slow optional entity submit can leave SoundOn's legacy modal
@@ -1047,6 +1117,7 @@ export async function setTextField(page, label, value, optional = false) {
     }
 }
 export async function setPublisherField(page, value = "Soundfresh.ID", optional = false) {
+    markStep(page, "publisher");
     const container = await fieldContainer(page, "Publisher", optional);
     if (!container)
         return;
@@ -1131,6 +1202,7 @@ export async function enableMonetizationOption(page, toggle, option) {
     return false;
 }
 export async function enableStandardMonetization(page, preReleaseDate = "", optionalStep = false) {
+    markStep(page, "monetization");
     const normalizedText = (text) => text.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
     const findVisibleText = async (label) => {
         const exact = page.getByText(label, { exact: true }).filter({ visible: true });
@@ -1284,6 +1356,7 @@ async function setCheckboxState(checkbox, checked, errorCode) {
         throw new Error(errorCode);
 }
 export async function setTikTokPreRelease(page, preReleaseDate) {
+    markStep(page, "tiktok_pre_release");
     const heading = page
         .getByText("TikTok pre-release", { exact: true })
         .filter({ visible: true })
@@ -1608,7 +1681,7 @@ async function setScopedInput(scope, label, value) {
     throw new Error(`SOUNDON_UI_CHANGED:input:${label}:count=${inputDetails.length}:` +
         `values=${inputDetails.map((item) => item.value).join("|")}`);
 }
-export async function selectCalendarDate(input, isoDate) {
+export async function selectCalendarDate(input, isoDate, calendarRetry = 0) {
     const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!match)
         return false;
@@ -1634,46 +1707,82 @@ export async function selectCalendarDate(input, isoDate) {
         .catch(() => false);
     if (!opened)
         return false;
-    const monthNames = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+    await picker.locator('.semi-datepicker-day:visible').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
+    const readMonth = async () => picker.evaluate(element => {
+        // Use complete day identities instead of an English-only "Dec 2026"
+        // heading. Semi also renders split/localized month and year headings.
+        const counts = new Map();
+        for (const day of element.querySelectorAll('.semi-datepicker-day')) {
+            if (!day.getClientRects().length)
+                continue;
+            const date = (day.getAttribute('title') ?? day.getAttribute('aria-label') ?? '').match(/^(\d{4})-(\d{2})-\d{2}$/);
+            if (!date)
+                continue;
+            const month = Number(date[1]) * 12 + Number(date[2]) - 1;
+            counts.set(month, (counts.get(month) ?? 0) + 1);
+        }
+        const heading = element.querySelector('.semi-datepicker-navigation-month')?.textContent?.trim() ?? '';
+        const parsed = heading.match(/^([A-Za-z]+)\s+(\d{4})$/);
+        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const monthIndex = monthNames.indexOf(parsed?.[1]?.slice(0, 3).toLowerCase() ?? '');
+        if (parsed && monthIndex >= 0)
+            return Number(parsed[2]) * 12 + monthIndex;
+        return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    });
+    const targetCalendarMonth = targetYear * 12 + targetMonth - 1;
     for (let attempt = 0; attempt < 24; attempt++) {
-        const heading = (await picker
-            .locator(".semi-datepicker-navigation-month")
-            .first()
-            .innerText()
-            .catch(() => ""))
-            .trim();
-        const shown = heading.match(/^([A-Za-z]{3})\s+(\d{4})$/);
-        if (!shown)
+        const shownMonth = await readMonth();
+        if (shownMonth === null)
             break;
-        const shownMonth = monthNames.indexOf(shown[1] ?? "");
-        const shownYear = Number(shown[2]);
-        const monthDifference = (targetYear - shownYear) * 12 + (targetMonth - 1 - shownMonth);
+        const monthDifference = targetCalendarMonth - shownMonth;
         if (monthDifference === 0)
             break;
+        const direction = monthDifference > 0 ? /^(?:Next month|Bulan berikutnya)$/i : /^(?:Previous month|Bulan sebelumnya)$/i;
+        const button = picker.getByRole('button', { name: direction }).filter({ visible: true }).first();
         const icons = picker.locator(".semi-datepicker-navigation svg");
         const iconCount = await icons.count();
-        if (iconCount < 2)
+        if (!await button.count() && iconCount < 2)
             break;
         const iconIndex = monthDifference > 0
             ? (iconCount >= 4 ? 2 : iconCount - 1)
             : (iconCount >= 4 ? 1 : 0);
-        await clickEntityControl(icons.nth(iconIndex));
-        await page.waitForTimeout(250);
+        await clickEntityControl(await button.count() ? button : icons.nth(iconIndex));
+        const navigationDeadline = Date.now() + 3000;
+        while (await readMonth() === shownMonth && Date.now() < navigationDeadline)
+            await page.waitForTimeout(100);
+        if (await readMonth() === shownMonth)
+            break;
     }
-    const days = picker.locator('.semi-datepicker-day:not(.semi-datepicker-day-disabled):not([aria-disabled="true"])');
+    const days = picker.locator('.semi-datepicker-day:visible:not(.semi-datepicker-day-disabled):not([aria-disabled="true"])');
     // Adjacent months can repeat the same day number. SoundOn exposes the
     // complete ISO date; prefer that identity over the first matching "27".
     const exactDay = picker.locator(`.semi-datepicker-day[title="${isoDate}"],.semi-datepicker-day[aria-label="${isoDate}"]`).and(days);
     const hasDateIdentity = await days.evaluateAll(elements => elements.some(el => /^\d{4}-\d{2}-\d{2}/.test(el.getAttribute('title') ?? el.getAttribute('aria-label') ?? '')));
-    const enabledDay = (hasDateIdentity ? exactDay : days.filter({ hasText: new RegExp(`^${targetDay}$`) })).first();
-    if (!(await enabledDay.count())) {
-        await page.keyboard.press("Escape");
-        return false;
+    if (hasDateIdentity && !await exactDay.count() && await readMonth() === targetCalendarMonth) {
+        await exactDay.waitFor({ state: 'visible', timeout: 2000 }).catch(() => undefined);
     }
-    await clickEntityControl(enabledDay);
+    const enabledDay = (hasDateIdentity ? exactDay : days.filter({ hasText: new RegExp(`^${targetDay}$`) })).first();
+    const disabledDate = picker.locator(`.semi-datepicker-day[title="${isoDate}"],.semi-datepicker-day[aria-label="${isoDate}"]`)
+        .filter({ visible: true });
+    if (!(await enabledDay.count()) || (!hasDateIdentity && await readMonth() !== targetCalendarMonth)) {
+        const disabled = await disabledDate.evaluateAll(elements => elements.some(element => element.matches('.semi-datepicker-day-disabled,[aria-disabled="true"]')));
+        await page.keyboard.press("Escape");
+        throw new Error(`SOUNDON_FORM_VALIDATION:calendar_date_unavailable:${isoDate}:${disabled ? 'disabled' : 'not_rendered'}`);
+    }
+    try {
+        await enabledDay.click({ timeout: 3000 });
+    }
+    catch (error) {
+        if (page.isClosed())
+            throw error;
+        await continueWithCurrentReleaseDate(page, false);
+        // React can replace/close the calendar between discovery and click.
+        // Reopen the same field once; never substitute another day's number.
+        await page.keyboard.press('Escape');
+        if (calendarRetry === 0)
+            return selectCalendarDate(input, isoDate, 1);
+        throw new Error(`SOUNDON_FORM_VALIDATION:calendar_date_unavailable:${isoDate}:interaction_failed`);
+    }
     await page.waitForTimeout(500);
     const confirm = picker
         .getByRole("button", { name: /^(?:Confirm|OK|Apply)$/i })
@@ -1740,6 +1849,7 @@ async function fillControlledInput(input, value) {
         throw new Error(`SOUNDON_FIELD_NOT_PERSISTED:controlled:${value}:${persisted}`);
 }
 export async function setChoiceField(page, label, value, optional = false) {
+    markStep(page, `choice:${label}`);
     if (!value && optional)
         return;
     const container = await fieldContainer(page, label, optional);
@@ -2298,7 +2408,8 @@ async function pasteInputValue(input, value) {
     // the native setter and input events, equivalent to pasting one string.
     await input.evaluate((element, nextValue) => {
         const field = element;
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
         setter?.call(field, String(nextValue));
         field.dispatchEvent(new InputEvent("input", {
             bubbles: true,

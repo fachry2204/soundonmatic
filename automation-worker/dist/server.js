@@ -3,6 +3,7 @@ import { registerErrorDiagnostics, writeBrowserError } from './diagnostics.js';
 import { verifyRequest } from "./security.js";
 import { closeContext, sessionContext } from "./browser/context-manager.js";
 import { navigateToReadPage } from './browser/navigation.js';
+import { collectControls, rankCandidates } from "./selectors/heal.js";
 import { Readable } from "node:stream";
 import { authSelectors } from "./selectors/auth.js";
 import { assertDraftOnly } from "./guards/draft-only.js";
@@ -11,6 +12,7 @@ import { extractRelease, extractReleaseLyrics } from "./soundfresh/extract.js";
 import { earliestReleaseFirst, uploadedAtIso } from './soundfresh/pending-order.js';
 import { advanceWizardStep, createDraft, enableStandardMonetization, setChoiceField, setPublisherField, setScopedRadio, setSearchField, setTextField, setTikTokPreRelease } from "./soundon/draft-driver.js";
 import { findDraft, findDrafts } from "./soundon/draft-finder.js";
+import { currentStep, recentSteps } from "./soundon/step-tracker.js";
 import { reserveDraftCreation } from './soundon/draft-creation-guard.js';
 import { dismissSoundOnTwoStepPrompt, waitForSessionStateOnPage } from './browser/session-validation.js';
 import { findReleaseStatuses } from "./soundon/release-status-finder.js";
@@ -52,6 +54,7 @@ const browserLimitedPaths = new Set([
     "/v1/soundfresh/releases/upload-release",
     "/v1/soundon/drafts/create",
     "/v1/selectors/discover",
+    "/v1/selectors/heal",
 ]);
 const browserConcurrency = Math.min(3, Math.max(1, Number.parseInt(process.env.AUTOMATION_BROWSER_CONCURRENCY ?? "3", 10) || 3));
 let activeBrowserOperations = 0;
@@ -692,11 +695,18 @@ app.post("/v1/soundon/drafts/create", async (req, reply) => {
         }
         catch (error) {
             const code = error instanceof Error ? error.message : "DRAFT_SAVE_FAILED";
-            await screenshot(page, "soundon-draft-error").catch(() => undefined);
-            req.log.warn({ code }, "SoundOn draft creation failed");
+            const screenshotPath = await screenshot(page, "soundon-draft-error").catch(() => undefined);
+            const step = currentStep(page);
+            req.log.warn({ code, step }, "SoundOn draft creation failed");
             return reply
                 .code(code.includes("DANGEROUS") ? 403 : 501)
-                .send({ success: false, error: code });
+                .send({
+                success: false,
+                error: code,
+                step,
+                recent_steps: recentSteps(page),
+                screenshot: screenshotPath ?? null,
+            });
         }
     }
     finally {
@@ -1008,6 +1018,30 @@ app.post("/v1/soundfresh/releases/upload-release", async (req, reply) => {
         const code = error instanceof Error ? error.message : "SOUNDFRESH_UPLOAD_RELEASE_FAILED";
         req.log.warn({ code, releaseUrl: target.href }, "Soundfresh Upload Release failed");
         return reply.code(501).send({ success: false, error: code });
+    }
+    finally {
+        await closeContext(browser);
+    }
+});
+// Read-only: lists what is visible on a page whose step failed and ranks likely replacements. Never clicks or fills.
+app.post("/v1/selectors/heal", async (req, reply) => {
+    const body = req.body;
+    if (!["soundfresh", "soundon"].includes(body.platform))
+        return reply.code(422).send({ success: false, error: "INVALID_PLATFORM" });
+    const target = new URL(String(body.url));
+    if (target.origin !== new URL(baseUrl(body.platform)).origin)
+        return reply.code(403).send({ success: false, error: "DOMAIN_NOT_ALLOWED" });
+    const expected = Array.isArray(body.expected) ? body.expected.map(String).slice(0, 8) : [];
+    const step = String(body.step ?? "").slice(0, 120);
+    const browser = await sessionContext(body.session_state);
+    try {
+        const page = await browser.newPage();
+        await page.goto(target.href, { waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(body.platform === "soundon" ? 8_000 : 3_000);
+        if (/login|sign-in/i.test(page.url()))
+            return reply.code(401).send({ success: false, error: "AUTH_SESSION_EXPIRED" });
+        const controls = await collectControls(page);
+        return { success: true, data: { candidates: rankCandidates(controls, expected, step), controls: controls.map((control) => control.name) } };
     }
     finally {
         await closeContext(browser);

@@ -1,11 +1,13 @@
+// SoundOn shows its status in the operator's UI language: "Not Approved" in
+// English and "Tidak Disetujui" / "Sedang Ditinjau" / "Terkirim" in Indonesian.
 const statuses = [
     // Check the negative form before Approved so "Not Approved" is never
     // misclassified by the shorter positive expression.
-    { value: "not_approved", label: /not\s*approved|rejected/i },
-    { value: "under_review", label: /(?:under|in)\s*review|reviewing/i },
-    { value: "delivery", label: /delivery|delivered/i },
+    { value: "not_approved", label: /not\s*approved|rejected|tidak\s*disetujui|ditolak/i },
+    { value: "under_review", label: /(?:under|in)\s*review|reviewing|sedang\s*ditinjau|ditinjau/i },
+    { value: "delivery", label: /delivery|delivered|terkirim/i },
     // Accept the misspelling defensively; the value stored by this app is canonical.
-    { value: "approved", label: /approved|aproved/i },
+    { value: "approved", label: /approved|aproved|disetujui/i },
     { value: "live", label: /\blive\b/i },
 ];
 export const detectReleaseStatus = (text) => statuses.find((status) => status.label.test(text))?.value ?? null;
@@ -334,6 +336,31 @@ export async function candidateFor(page, title, artist, strictArtist = false) {
     }, { title: wantedTitle, artist: wantedArtist, strictArtist });
     return index >= 0 ? rows.nth(index) : null;
 }
+// The duplicate gate asks SoundOn's search API instead of driving the table.
+// The API returns at most 60 albums per query, so search by artist (a short list
+// for one label) and compare exact titles locally. A title-only query can miss
+// a real duplicate on a crowded catalogue.
+async function duplicateByArtistApi(page, lookup) {
+    const wantedTitle = normalize(lookup.title);
+    const wantedArtist = normalize(lookup.artist);
+    const endpoint = new URL("/api/search/entity", page.url()).toString();
+    for (let offset = 0; offset < 60; offset += 20) {
+        const response = await page.request.post(endpoint, {
+            headers: { "Content-Type": "application/json" },
+            data: { albumFilter: {}, queries: [{ queryValue: lookup.artist, queryFields: [2] }], sorters: [{ field: "create_time", asc: false }], withSongCount: true, withPresaveLink: false, offset, count: 20, entity: 2 },
+        });
+        if (!response.ok())
+            throw new Error(`SOUNDON_SEARCH_UNCONFIRMED:Pencarian SoundOn gagal (HTTP ${response.status()}).`);
+        const body = await response.json();
+        const list = body.albumList ?? [];
+        const hit = list.find((album) => normalize(album.title) === wantedTitle && (album.artistList ?? []).some((name) => normalize(name) === wantedArtist));
+        if (hit)
+            return { found: true, release_id: hit.albumId, status: null, release_url: null, upc: null, isrcs: [], reason: null };
+        if (list.length < 20 || offset + 20 >= body.total)
+            return null;
+    }
+    throw new Error("SOUNDON_SEARCH_UNCONFIRMED:Artis memiliki lebih dari 60 album di SoundOn; kecocokan judul belum dapat dipastikan.");
+}
 export async function findReleaseStatuses(page, lookups, strictArtist = false) {
     const matches = {};
     // The duplicate gate only needs to know whether an exact title + artist
@@ -344,20 +371,9 @@ export async function findReleaseStatuses(page, lookups, strictArtist = false) {
         for (const lookup of lookups) {
             if (!normalize(lookup.title) || !normalize(lookup.artist))
                 continue;
-            await search(page, lookup.title);
-            const candidate = await candidateFor(page, lookup.title, lookup.artist, true);
-            if (!candidate)
-                continue;
-            const status = await statusFromCandidate(candidate) ?? "under_review";
-            matches[lookup.key] = {
-                found: true,
-                release_id: (await candidate.getAttribute('data-row-key')) ?? undefined,
-                status,
-                release_url: await releaseUrl(page, candidate),
-                upc: null,
-                isrcs: [],
-                reason: null,
-            };
+            const match = await duplicateByArtistApi(page, lookup);
+            if (match)
+                matches[lookup.key] = match;
         }
         return matches;
     }
@@ -397,7 +413,7 @@ export async function findReleaseStatuses(page, lookups, strictArtist = false) {
             continue;
         try {
             if (statusFiltered) {
-                if (!await selectStatus(page, /^all\s*(?:releases|status)$/i)) {
+                if (!await selectStatus(page, /^(?:all\s*(?:releases|status)|semua\s*(?:rilisan|status))$/i)) {
                     throw new Error('SOUNDON_SEARCH_UNCONFIRMED:Filter status SoundOn belum dapat dikembalikan ke All Releases.');
                 }
                 statusFiltered = false;
