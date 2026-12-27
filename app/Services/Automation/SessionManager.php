@@ -46,8 +46,8 @@ final class SessionManager
         if ($account->session_state_encrypted) {
             try {
                 $result = $this->worker->validateSession($platform->value, $account->session_state_encrypted);
-            } catch (\Throwable) {
-                throw new BrowserWorkerException('session_validation_failed', "Browser worker failed while validating {$platform->value} session.");
+            } catch (\Throwable $error) {
+                throw new BrowserWorkerException('session_validation_failed', "Browser worker failed while validating {$platform->value} session: ".$this->cause($error));
             }
             if (($result['valid'] ?? false) === true) {
                 $account->update(['status' => 'active', 'last_authenticated_at' => now(),
@@ -79,7 +79,7 @@ final class SessionManager
                 throw new BrowserWorkerException('invalid_credentials', "{$platform->value} rejected the stored credentials.");
             }
 
-            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}.");
+            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}: ".$this->cause($error));
         } catch (ConnectionException) {
             throw new BrowserWorkerException('worker_unavailable', 'Browser worker is unavailable.');
         } catch (\RuntimeException $error) {
@@ -88,9 +88,9 @@ final class SessionManager
                 throw new BrowserWorkerException('invalid_credentials', "{$platform->value} rejected the stored credentials.");
             }
 
-            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}.");
-        } catch (\Throwable) {
-            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}.");
+            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}: ".$this->cause($error));
+        } catch (\Throwable $error) {
+            throw new BrowserWorkerException('authentication_failed', "Browser worker failed while authenticating {$platform->value}: ".$this->cause($error));
         }
         if (($result['manual_auth_required'] ?? false) === true) {
             $account->update(['status' => 'manual_auth_required']);
@@ -103,6 +103,14 @@ final class SessionManager
         $account->update(['session_state_encrypted' => $result['session_state'], 'session_expires_at' => now()->addHours(8), 'last_authenticated_at' => now(), 'status' => 'active']);
 
         return $account;
+    }
+
+    /** The worker's own error code/message, so a failure is diagnosable instead of generic. */
+    private function cause(\Throwable $error): string
+    {
+        $detail = $error instanceof RequestException ? (string) ($error->response?->json('error') ?? $error->response?->body() ?? '') : '';
+
+        return \Illuminate\Support\Str::limit(trim($detail !== '' ? $detail : $error->getMessage()), 300);
     }
 
     public function assertReadable(Platform $platform, ?AutomationAccount $account = null): void

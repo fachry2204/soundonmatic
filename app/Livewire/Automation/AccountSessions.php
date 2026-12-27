@@ -169,7 +169,8 @@ final class AccountSessions extends Component
             $this->message = match ($e->reason) {
                 'invalid_credentials' => $enum->value.': email atau password ditolak oleh platform. Masukkan ulang password, simpan credential, lalu coba login kembali.',
                 'worker_unavailable' => $enum->value.': layanan browser worker tidak dapat dihubungi.',
-                default => $enum->value.': proses autentikasi gagal. Silakan coba kembali atau periksa status worker.',
+                'session_busy' => $enum->value.': sesi sedang dipakai proses lain (misalnya pemeriksaan atau pengambilan rilis). Tunggu beberapa menit lalu coba lagi.',
+                default => $enum->value.': proses autentikasi gagal. '.$e->getMessage().$this->reportSuffix($e),
             };
         } catch (CredentialsNotConfiguredException $e) {
             $this->message = $e->keyMismatch
@@ -177,8 +178,16 @@ final class AccountSessions extends Component
                 : $enum->value.': masukkan email dan password, simpan, lalu login kembali.';
         } catch (Throwable $e) {
             logger()->warning('platform_session_refresh_failed', ['platform' => $enum->value, 'exception_class' => $e::class]);
-            $this->message = $enum->value.': proses autentikasi gagal.';
+            $this->message = $enum->value.': proses autentikasi gagal. '.$e->getMessage().$this->reportSuffix($e);
         }
+    }
+
+    /** Records a shareable bug report for an unexplained login failure and returns its ID for the UI. */
+    private function reportSuffix(Throwable $e): string
+    {
+        $report = app(\App\Services\Support\BugReportService::class)->submit('session.refresh', $e->getMessage(), ['exception' => $e::class]);
+
+        return ' ID laporan: '.$report['id'].'.';
     }
 
     public function clear(string $platform, SessionManager $sessions): void
