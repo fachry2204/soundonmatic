@@ -83,13 +83,21 @@ final class ApplyAppUpdate extends Command
         if (! is_dir($path)) {
             return;
         }
-        $entries = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
-        );
-        foreach ($entries as $entry) {
-            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+        // Best effort: Windows (antivirus, indexer) can hold files or a directory
+        // for a moment, and leftover backup files must never fail a finished update.
+        try {
+            $entries = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST,
+            );
+            foreach ($entries as $entry) {
+                $entry->isDir() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname());
+            }
+            for ($attempt = 0; $attempt < 10 && is_dir($path) && ! @rmdir($path); $attempt++) {
+                usleep(300_000);
+            }
+        } catch (Throwable) {
+            // The next update or a manual cleanup removes what is left.
         }
-        rmdir($path);
     }
 }
