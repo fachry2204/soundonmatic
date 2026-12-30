@@ -1,4 +1,9 @@
 import type { Locator, Page } from "playwright";
+import { clickReleaseAction } from './release-action.js';
+
+// Ignore sidebar/tab names: only a visible release status badge counts.
+const rejectedStatus = (page: Page) => page.locator('.badge,[data-release-status],[role="status"]')
+    .filter({ hasText: /^\s*(Rejected|Ditolak)\s*$/i }).filter({ visible: true }).first();
 
 async function rejectReasonEditor(modal: Locator): Promise<Locator | null> {
     // Reject may use an AJAX-loaded textarea, Quill contenteditable, or a
@@ -26,6 +31,7 @@ export async function rejectSoundfreshRelease(page: Page, reason: string): Promi
     if (!await rejectButton.count()) {
         rejectButton = page.getByText(/^Reject Release$/i, { exact: true }).filter({ visible: true }).first();
     }
+    if (!await rejectButton.count() && await rejectedStatus(page).count()) return;
     if (!await rejectButton.count()) {
         // Soundfresh exposes the arrow as a separate "Toggle Dropdown"
         // button. Prefer it over the main Verify Release action.
@@ -64,6 +70,7 @@ export async function rejectSoundfreshRelease(page: Page, reason: string): Promi
         rejectButton = page.getByText(/Reject\s+Release/i).filter({ visible: true }).first();
     }
     if (!await rejectButton.count()) {
+        if (await rejectedStatus(page).count()) return;
         const buttons = (await page.getByRole("button").allInnerTexts().catch(() => [])).slice(0, 20);
         throw new Error(`SOUNDFRESH_UI_CHANGED:reject_release_button:buttons=${JSON.stringify(buttons)}:url=${page.url()}`);
     }
@@ -91,10 +98,20 @@ export async function rejectSoundfreshRelease(page: Page, reason: string): Promi
 
     const submit = modal.getByRole("button", { name: /^(?:Reject|Reject Release|Submit)$/i }).filter({ visible: true }).last();
     if (!await submit.count()) throw new Error(`SOUNDFRESH_UI_CHANGED:reject_submit:url=${page.url()}`);
-    await submit.click({ timeout: 20_000 });
+    // Playwright dismisses a native confirm() by default, which cancels the reject.
+    await clickReleaseAction(submit);
     await modal.waitFor({ state: "hidden", timeout: 20_000 }).catch(() => undefined);
     if (await modal.isVisible().catch(() => false)) {
         const error = await modal.locator('[role="alert"], .alert-danger, .text-danger, [class*="error" i]').first().innerText().catch(() => "");
         throw new Error(`SOUNDFRESH_REJECT_FAILED:${error || "rejection dialog remained open"}`);
     }
+
+    // A closed dialog is not proof: only the release's own status badge is.
+    const confirmed = () => rejectedStatus(page).waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false);
+    if (await confirmed()) return;
+    await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    if (await confirmed()) return;
+    const badges = await page.locator('.badge,[data-release-status],[role="status"]').filter({ visible: true }).allInnerTexts().catch(() => []);
+    throw new Error(`SOUNDFRESH_REJECT_NOT_CONFIRMED:status Rejected belum terlihat di Soundfresh; badges=${JSON.stringify(badges.slice(0, 10))}`);
 }

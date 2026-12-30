@@ -396,7 +396,8 @@ final class ReleaseStatus extends Component
         $jobId = $this->rejectingJobId;
         abort_unless($jobId, 422, 'Rilisan untuk Reject belum dipilih.');
         $job = ReleaseJob::query()->findOrFail($jobId);
-        $reason = trim($this->rejectReason);
+        // The client must never see the provider's name, even if it was typed in.
+        $reason = preg_replace('/sound\s?on/i', 'layanan distribusi', trim($this->rejectReason));
         if ($job->soundon_release_status !== 'not_approved') {
             $this->syncMessage = 'Aksi Reject hanya tersedia untuk rilisan berstatus Not Approved di Aggregator.';
             return;

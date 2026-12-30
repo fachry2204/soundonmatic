@@ -49,4 +49,15 @@ final class FailedUploadRejectionMessageTest extends TestCase
         $this->assertStringContainsString('Pengajuan rilisan belum disetujui', $message);
         $this->assertStringNotContainsString('reviewer', $message);
     }
+
+    public function test_unauthorized_sample_rejection_is_translated_without_provider_name(): void
+    {
+        $message = FailedUploadRejection::platformReason($this->job(
+            'Audio: Suspected unauthorized use of music samples or beats or an unauthorized remix. If you have permission, contact SoundOn.'
+        ));
+
+        $this->assertStringContainsString('sampel musik, beat, atau remix tanpa izin', $message);
+        $this->assertStringNotContainsString('soundon', strtolower($message));
+        $this->assertStringNotContainsString('Suspected', $message);
+    }
 }

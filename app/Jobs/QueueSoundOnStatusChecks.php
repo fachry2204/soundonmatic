@@ -80,6 +80,10 @@ final class QueueSoundOnStatusChecks implements ShouldQueue
                         if (filled($item['release_date'] ?? null)) {
                             $snapshot['release_date'] = $item['release_date'];
                         }
+                        // Still listed under Uploading, so an earlier reject never reached Soundfresh.
+                        if ($job->soundfresh_verify_status === 'rejected') {
+                            $job->update(['soundfresh_verify_status' => null, 'soundfresh_rejected_at' => null]);
+                        }
                         $job->update([
                             'soundfresh_workflow_status' => (string) ($item['workflow_status'] ?? 'unknown'),
                             'metadata_snapshot_json' => $snapshot !== [] ? $snapshot : $job->metadata_snapshot_json,
